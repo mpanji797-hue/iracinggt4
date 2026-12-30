@@ -1,0 +1,1763 @@
+name: apk-hud
+on:
+  push:
+    branches: [hud]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sxdot/GT4-SpecII-Revisited
+          ref: 299442d7978699b017c05b54412c26db28a913fd # GT4 R-Spec 1.2.0-rc1
+          submodules: recursive
+      - name: Sesuaikan dengan kode R-Spec
+        run: |
+          python3 <<'ADAPT'
+          f = 'src/gt4r/app/screen_race.cpp'
+          t = open(f).read()
+          old = 'if (net_ || (shown_race_ && replaying_)) label_cars(cars, pose, rect);'
+          assert t.count(old) == 1, old
+          open(f, 'w').write(t.replace(old, 'if (net_) label_cars(cars, pose, rect);'))
+          ADAPT
+      - name: Pasang HUD dan radar
+        run: echo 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 | base64 -d | xz -d | python3
+      - name: Kembalikan baris kode R-Spec
+        run: |
+          python3 <<'ADAPT'
+          f = 'src/gt4r/app/screen_race.cpp'
+          t = open(f).read()
+          old = 'if (net_) label_cars(cars, pose, rect);'
+          assert t.count(old) == 1, old
+          open(f, 'w').write(t.replace(old, 'if (net_ || (shown_race_ && replaying_)) label_cars(cars, pose, rect);'))
+          ADAPT
+      - name: Sesuaikan setting 60 fps dengan 1.2.0
+        run: |
+          python3 <<'FPS'
+          f = 'src/gt4r/settings/video.cpp'
+          t = open(f).read()
+          old = 'v.limit_60fps = true,'
+          assert t.count(old) == 1, old
+          open(f, 'w').write(t.replace(old, 'v.frame_rate_target = gt3r::render::FrameRateTarget::Fps60,'))
+          FPS
+      - name: HUD gaya CMRT
+        run: |
+          python3 <<'CMRT'
+          NEW = r'''void RaceHud::Impl::draw_ir(const HudState& s) {
+              const float o = std::clamp(s.opacity, 0.0f, 1.0f), side = game_area::side(), top = game_area::top();
+              const float left = 6 - side, right = 640 + side - 6, head = 6 - top, bottom = 480 + top - 6;
+              const bool touch = !s.touch_controls.empty();
+              const FontSpec tiny = font("hn_20R", 50, 1), small = font("hn_20R", 62, 1), mid = font("hn_20R", 95, 1), big = font("hn_20R", 165, 1);
+              constexpr u32 white = 0x80C8C8C8u, grey = 0x80909090u, black = 0x80101010u, yellow = 0x8020C8F0u;
+              struct Col { u8 r, g, b; float a; };
+              const Col bg{0, 0, 0, 0.65f}, dark{0, 0, 0, 0.82f}, lite{255, 255, 255, 0.16f}, pure{245, 245, 245, 1};
+              const Col red{255, 31, 31, 1}, green{9, 207, 46, 1}, lime{0, 255, 133, 1}, gold{255, 228, 0, 1}, blue{13, 157, 253, 1};
+              auto box = [&](float x, float y, float w, float h, Col c) { quad(x, y, w, h, c.r, c.g, c.b, c.a * o); };
+              // A ring's piece from angle a0 to a1 (0 up, clockwise); r0 = 0 is a filled disc.
+              auto arc = [&](float cx, float cy, float r0, float r1, float a0, float a1, Col c) {
+                  const int n = std::max(1, int((a1 - a0) * 6));
+                  std::vector<SDL_Vertex> v;
+                  auto at = [&](float rr, float a) { return vertex(cx + rr * std::sin(a), cy - rr * std::cos(a), c.r, c.g, c.b, c.a * o); };
+                  for (int i = 0; i < n; ++i) {
+                      const float p = a0 + (a1 - a0) * float(i) / float(n), q = a0 + (a1 - a0) * float(i + 1) / float(n);
+                      v.insert(v.end(), {at(r0, p), at(r1, p), at(r1, q), at(r0, p), at(r1, q), at(r0, q)});
+                  }
+                  triangles(v);
+              };
+              auto dot = [&](float cx, float cy, float rr, Col c) { arc(cx, cy, 0, rr, 0, 2 * kPi, c); };
+              auto text = [&](const FontSpec& f, float x, float y, u32 color, const std::string& words, int flags = 0) {
+                  draw_text(f, x, y, flags, color, o, words);
+              };
+              char b[64];
+              auto fmt = [&](const char* f, double v) {
+                  std::snprintf(b, sizeof b, f, v);
+                  return std::string(b);
+              };
+              auto time = [&](s64 ms) {
+                  if (ms < 0) return std::string("-:--.---");
+                  std::snprintf(b, sizeof b, "%d:%02d.%03d", int(ms / 60000), int(ms / 1000 % 60), int(ms % 1000));
+                  return std::string(b);
+              };
+              auto cut = [](const std::string& name, size_t most) { // long names are cut, between characters
+                  size_t n = std::min(name.size(), most);
+                  while (n > 0 && n < name.size() && (name[n] & 0xC0) == 0x80) --n;
+                  return name.substr(0, n);
+              };
+
+              // Fuel used per lap, and the delta to the best lap (by distance, every 5 m).
+              if (s.lap < ir_lap || ir_lap == 0) {
+                  if (s.lap < ir_lap) d_best.clear(), d_best_ms = -1;
+                  ir_used = 0, ir_laps = 0, ir_fuel = s.fuel, ir_lap = s.lap;
+                  d_now.clear(), d_start = -1;
+              } else if (s.lap > ir_lap) {
+                  const float used = ir_fuel - s.fuel;
+                  if (used > 0) ir_used += used, ++ir_laps;
+                  if (d_start >= 0 && d_now.size() > 20 && s.last_ms > 0 && (d_best_ms < 0 || s.last_ms < d_best_ms)) d_best = d_now, d_best_ms = s.last_ms;
+                  d_now.clear(), d_start = s.run_m;
+                  ir_fuel = s.fuel, ir_lap = s.lap;
+              }
+              std::optional<float> delta;
+              if (d_start >= 0 && s.lap_ms >= 0 && s.run_m >= d_start) {
+                  const size_t at = size_t((s.run_m - d_start) / 5.0f);
+                  if (at < 20000) {
+                      while (d_now.size() <= at) d_now.push_back(s.lap_ms);
+                      if (at > 2 && at < d_best.size()) delta = float(s.lap_ms - d_best[at]) / 1000.0f;
+                  }
+              }
+
+              // Leaderboard (top left): session, lap, flag strip, the cars around.
+              {
+                  const float x = left, y = head, w = 196;
+                  box(x, y, w, 18, dark);
+                  const s64 total = s64(s.time * 1000);
+                  std::snprintf(b, sizeof b, "RACE %d:%02d", int(total / 60000), int(total / 1000 % 60));
+                  text(small, x + 6, y + 13, white, b);
+                  if (!s.no_lap) {
+                      std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);
+                      text(small, x + w - 6, y + 13, white, b, kEndsAtPen);
+                  }
+                  const bool final_lap = s.laps > 1 && s.lap >= s.laps;
+                  box(x, y + 18, w, 11, final_lap ? pure : green);
+                  text(tiny, x + w * 0.5f, y + 27, black, final_lap ? "FINAL LAP" : "GREEN FLAG", kCentered);
+                  box(x, y + 29, w, 11, bg);
+                  text(tiny, x + 6, y + 37, grey, "POS");
+                  text(tiny, x + 144, y + 37, grey, "GAP", kEndsAtPen);
+                  text(tiny, x + w - 5, y + 37, grey, "LAST", kEndsAtPen);
+                  for (size_t i = 0; i < s.relative.size(); ++i) {
+                      const HudState::Rel& c = s.relative[i];
+                      const float ry = y + 41 + 14 * float(i);
+                      box(x, ry, w, 13, c.me ? Col{120, 125, 140, 0.8f} : i % 2 ? bg : dark);
+                      box(x + 2, ry + 1.5f, 17, 10, c.place == 1 ? red : pure);
+                      std::snprintf(b, sizeof b, "%d", c.place);
+                      text(tiny, x + 10.5f, ry + 10, c.place == 1 ? white : black, b, kCentered);
+                      text(tiny, x + 23, ry + 10, white, cut(c.name, 17));
+                      if (!c.me) text(tiny, x + 144, ry + 10, c.gap > 0 ? yellow : white, fmt("%+.1f", c.gap), kEndsAtPen);
+                      text(tiny, x + w - 5, ry + 10, grey, time(c.last_ms), kEndsAtPen);
+                  }
+              }
+
+              // Delta bar (top middle) with the lap times.
+              {
+                  const float x = 320 - 70, y = head;
+                  box(x, y, 140, 20, dark);
+                  text(mid, 320, y + 16, white, time(s.lap_ms), kCentered);
+                  box(x, y + 22, 140, 7, bg);
+                  if (delta) {
+                      const float k = std::clamp(*delta / 2.0f, -1.0f, 1.0f) * 70; // the bar's end: 2 seconds
+                      box(k < 0 ? 320 + k : 320, y + 22, std::fabs(k), 7, *delta <= 0 ? green : red);
+                      box(320 - 28, y + 31, 56, 14, *delta <= 0 ? green : red);
+                      text(small, 320, y + 42, black, fmt("%+.2f", *delta), kCentered);
+                  } else {
+                      text(tiny, 320, y + 40, grey, "BEST " + time(s.best_ms), kCentered);
+                  }
+                  box(319.5f, y + 21, 1, 9, pure);
+              }
+
+              // Map (top right): no background; the road in its sectors' colors, the shown car's sector wider, a yellow one in yellow.
+              if (s.show_map && map_texture && !s.cars.empty() && s.line.size() > 2 && s.line.size() == s.line_sector.size()) {
+                  const float size = 104, x = right - size, y = head;
+                  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                  std::vector<std::pair<float, float>> p(s.line.size());
+                  for (size_t i = 0; i < s.line.size(); ++i) {
+                      map.map(s.line[i].x, s.line[i].z, p[i].first, p[i].second);
+                      x0 = std::min(x0, p[i].first), x1 = std::max(x1, p[i].first);
+                      y0 = std::min(y0, p[i].second), y1 = std::max(y1, p[i].second);
+                  }
+                  const float k = (size - 10) / std::max(1.0f, std::max(x1 - x0, y1 - y0));
+                  const float ox = x + size / 2 - (x0 + x1) / 2 * k, oy = y + size / 2 - (y0 + y1) / 2 * k;
+                  for (auto& q : p) q = {ox + q.first * k, oy + q.second * k};
+                  std::vector<size_t> keep{0}; // points at least 1.5 units apart
+                  for (size_t i = 1; i < p.size(); ++i)
+                      if (std::hypot(p[i].first - p[keep.back()].first, p[i].second - p[keep.back()].second) >= 1.5f) keep.push_back(i);
+                  if (s.line_sector[0] >= 0) keep.push_back(0); // a lap course: closed (its checkpoints leave a stretch of the straight out)
+                  std::vector<SDL_Vertex> v;
+                  auto seg = [&](std::pair<float, float> a, std::pair<float, float> b, float wide, Col c) {
+                      const float dx = b.first - a.first, dy = b.second - a.second, len = std::max(0.001f, std::hypot(dx, dy));
+                      const float nx = -dy / len * wide / 2, ny = dx / len * wide / 2;
+                      const SDL_Vertex q0 = vertex(a.first + nx, a.second + ny, c.r, c.g, c.b, c.a * o), q1 = vertex(b.first + nx, b.second + ny, c.r, c.g, c.b, c.a * o),
+                                       q2 = vertex(b.first - nx, b.second - ny, c.r, c.g, c.b, c.a * o), q3 = vertex(a.first - nx, a.second - ny, c.r, c.g, c.b, c.a * o);
+                      v.insert(v.end(), {q0, q1, q2, q0, q2, q3});
+                      for (int i = 0; i < 8; ++i) { // a round joint
+                          const float u = kPi / 4 * float(i), w = kPi / 4 * float(i + 1), r0 = wide / 2;
+                          v.insert(v.end(), {vertex(b.first, b.second, c.r, c.g, c.b, c.a * o), vertex(b.first + r0 * std::cos(u), b.second + r0 * std::sin(u), c.r, c.g, c.b, c.a * o),
+                                             vertex(b.first + r0 * std::cos(w), b.second + r0 * std::sin(w), c.r, c.g, c.b, c.a * o)});
+                      }
+                  };
+                  for (size_t i = 1; i < keep.size(); ++i) seg(p[keep[i - 1]], p[keep[i]], 6.4f, Col{0, 0, 0, 1});
+                  const Col tone[3] = {Col{255, 70, 70, 1}, Col{60, 170, 255, 1}, Col{180, 90, 255, 1}};
+                  for (size_t i = 1; i < keep.size(); ++i) {
+                      const int sec = s.line_sector[keep[i]];
+                      const bool flagged = sec >= 0 && (s.yellow_sectors & (1 << sec));
+                      const Col c = flagged ? gold : sec >= 0 ? tone[sec] : pure;
+                      seg(p[keep[i - 1]], p[keep[i]], sec == s.my_sector || flagged ? 4.4f : 2.6f, c);
+                  }
+                  triangles(v);
+                  for (size_t i = s.cars.size(); i-- > 0;) {
+                      float mx, my;
+                      map.map(s.cars[i].x, s.cars[i].z, mx, my);
+                      if (i == 0) dot(ox + mx * k, oy + my * k, 5.2f, Col{0, 0, 0, 1}), dot(ox + mx * k, oy + my * k, 4.4f, pure), dot(ox + mx * k, oy + my * k, 3, green);
+                      else dot(ox + mx * k, oy + my * k, 3.8f, Col{0, 0, 0, 1}), dot(ox + mx * k, oy + my * k, 2.8f, pure);
+                  }
+              }
+
+              // Gearbox (bottom middle): gear in the rev ring, shift dots, speed, revs, fuel.
+              const float rev = std::clamp(s.rpm / std::max(1.0f, s.red_line), 0.0f, 1.0f);
+              const bool shift = rev >= 0.96f && std::fmod(s.run_time * 5, 1.0) < 0.5;
+              {
+                  const float cx = 320, cy = bottom - 46;
+                  box(cx, cy - 30, 168, 40, shift ? Col{255, 31, 31, 0.8f} : bg);
+                  dot(cx, cy, 32, shift ? Col{255, 31, 31, 0.85f} : dark);
+                  const float a0 = kPi * 1.06f, span = kPi * 1.88f; // open at the bottom
+                  arc(cx, cy, 25, 29, a0, a0 + span, lite);
+                  arc(cx, cy, 25, 29, a0, a0 + span * rev, rev >= 0.96f ? red : rev >= 0.85f ? gold : lime);
+                  text(big, cx, cy + 5, white, s.gear < 0 ? "R" : s.gear == 0 ? "N" : std::to_string(s.gear), kCentered);
+                  const float lit = std::clamp((rev - 0.7f) / 0.27f, 0.0f, 1.0f) * 12;
+                  for (int i = 0; i < 12; ++i)
+                      dot(cx + 45 + 10.0f * float(i), cy - 22, 3.2f, float(i) < lit ? (i < 6 ? lime : i < 9 ? gold : red) : lite);
+                  text(mid, cx + 68, cy + 4, white, fmt("%.0f", std::fabs(s.speed) * (mph ? 2.23694f : 3.6f)), kCentered);
+                  text(tiny, cx + 68, cy - 11, grey, mph ? "MPH" : "KMH", kCentered);
+                  text(mid, cx + 128, cy + 4, white, fmt("%.0f", s.rpm), kCentered);
+                  text(tiny, cx + 128, cy - 11, grey, "RPM", kCentered);
+                  if (s.fuel_on) {
+                      const float avg = ir_laps ? ir_used / float(ir_laps) : 0.0f;
+                      const bool low = s.fuel < 0.1f;
+                      box(cx + 26, cy + 14, 150, 18, low ? Col{237, 58, 39, 0.9f} : dark);
+                      text(tiny, cx + 36, cy + 27, white, "FUEL " + fmt("%.0f%%", s.fuel * 100));
+                      text(tiny, cx + 170, cy + 27, white, "EST. LAP " + (avg > 0 ? fmt("%.1f", s.fuel / avg) : std::string("-")), kEndsAtPen);
+                  }
+              }
+
+              // Pedals (left of the gearbox): telemetry graph, brake and throttle bars, steering.
+              {
+                  ir_trace.push_back({s.throttle, s.brake});
+                  if (ir_trace.size() > 90) ir_trace.erase(ir_trace.begin());
+                  const float x = 120, y = bottom - 66;
+                  box(x, y, 100, 52, bg);
+                  for (int i = 1; i < 4; ++i) box(x + 3, y + 13.0f * float(i), 94, 0.7f, lite);
+                  auto join = [&](float px, float v0, float v1, Col c) {
+                      const float y0 = y + 48 - 44 * v0, y1 = y + 48 - 44 * v1;
+                      box(px, std::min(y0, y1), 1.6f, std::fabs(y1 - y0) + 1.6f, c);
+                  };
+                  for (size_t i = 1; i < ir_trace.size(); ++i) {
+                      const float px = x + 4 + float(i);
+                      join(px, ir_trace[i - 1].first, ir_trace[i].first, green);
+                      join(px, ir_trace[i - 1].second, ir_trace[i].second, red);
+                  }
+                  box(x + 102, y, 24, 52, dark);
+                  box(x + 105, y + 4, 8, 44, lite);
+                  box(x + 115, y + 4, 8, 44, lite);
+                  const float brake = std::clamp(s.brake, 0.0f, 1.0f), gas = std::clamp(s.throttle, 0.0f, 1.0f);
+                  box(x + 105, y + 48 - 44 * brake, 8, 44 * brake, red);
+                  box(x + 115, y + 48 - 44 * gas, 8, 44 * gas, green);
+                  const float a = std::clamp(s.steering.value_or(0.0f), -1.0f, 1.0f) * 1.5708f;
+                  const float wx = x + 148, wy = y + 26;
+                  dot(wx, wy, 21, bg);
+                  arc(wx, wy, 14, 18, 0, 2 * kPi, pure);
+                  arc(wx, wy, 13.5f, 18.5f, a - 0.16f, a + 0.16f, gold);
+                  arc(wx, wy, 0, 14, a + 1.45f, a + 1.7f, pure);
+                  arc(wx, wy, 0, 14, a - 1.7f, a - 1.45f, pure);
+                  arc(wx, wy, 0, 14, a + kPi - 0.14f, a + kPi + 0.14f, pure);
+              }
+
+              // Tyres (right), in the game's wear colours.
+              if (s.tires_on) {
+                  const float x = right - 62, y = touch ? 196 - top : bottom - 96;
+                  box(x, y, 62, 92, bg);
+                  text(tiny, x + 31, y + 11, grey, "TYRES", kCentered);
+                  for (int w = 0; w < 4; ++w) { // front left, front right, rear left, rear right
+                      const u32 c = s.tire_rgb[w];
+                      const Col col{u8(c & 0xFF), u8(c >> 8 & 0xFF), u8(c >> 16 & 0xFF), 1};
+                      const float tx = x + (w % 2 ? 36.0f : 10.0f), ty = y + (w < 2 ? 18.0f : 54.0f);
+                      box(tx + 2, ty, 12, 32, col);
+                      box(tx, ty + 2, 16, 28, col);
+                  }
+              }
+
+          // Wind (under the map): the arrow shows where the air goes, seen from the shown car (up: a tailwind).
+              {
+                  const float bx = right - 84, by = head + 110;
+                  box(bx, by, 64, 24, bg);
+                  const float len = std::sqrt(s.wind_x * s.wind_x + s.wind_z * s.wind_z);
+                  if (len > 0.001f) {
+                      const float ux = s.wind_x / len, uy = -s.wind_z / len, cx = bx + 13, cy = by + 12;
+                      auto pt = [&](float along, float across) { return vertex(cx + ux * along - uy * across, cy + uy * along + ux * across, 240, 240, 240, o); };
+                      triangles({pt(9, 0), pt(0, -6), pt(0, 6)});
+                      triangles({pt(0, -2.5f), pt(-8, -2.5f), pt(-8, 2.5f), pt(0, -2.5f), pt(-8, 2.5f), pt(0, 2.5f)});
+                  }
+                  text(tiny, bx + 25, by + 16, white, fmt("%.1f m/s", s.wind_speed));
+              }
+
+          // Radar (top middle, under the buttons): always shown, see-through; the shown car's nose up.
+          {
+              const float cx = 320, cy = head + 112, R = 46, m = R / 12.0f;
+              float closeness = 0; // 0 alone .. 1 a car within 5 m
+                  for (const HudState::Blip& c : s.radar)
+                      closeness = std::max(closeness, std::clamp((11.0f - std::sqrt(c.x * c.x + c.z * c.z)) / 6.0f, 0.0f, 1.0f));
+                  const float a = 0.3f + 0.7f * closeness;
+                  dot(cx, cy, R, Col{0, 0, 0, 0.22f * a});
+              for (const float side_of : {-1.0f, 1.0f}) // an orange glow toward a car alongside
+                  for (const HudState::Blip& c : s.radar)
+                      if (c.x * side_of > 1.0f && std::fabs(c.x) < 6.0f && std::fabs(c.z) < 5.0f) {
+                          const float mid = side_of * kPi / 2;
+                          std::vector<SDL_Vertex> v;
+                          for (int i = 0; i < 16; ++i) {
+                              const float p = mid - 0.9f + 1.8f * float(i) / 16, q = mid - 0.9f + 1.8f * float(i + 1) / 16;
+                              v.insert(v.end(), {vertex(cx, cy, 255, 110, 20, 0.70f * o),
+                                                 vertex(cx + R * std::sin(p), cy - R * std::cos(p), 255, 110, 20, 0.12f * o),
+                                                 vertex(cx + R * std::sin(q), cy - R * std::cos(q), 255, 110, 20, 0.12f * o)});
+                          }
+                          triangles(v);
+                          break;
+                      }
+              const Col line{255, 255, 255, 0.22f * a};
+              arc(cx, cy, R - 0.8f, R, 0, 2 * kPi, line);
+              arc(cx, cy, R * 0.55f - 0.7f, R * 0.55f, 0, 2 * kPi, line);
+              box(cx - R, cy - 0.4f, 2 * R, 0.8f, line);
+              box(cx - 0.4f, cy - R, 0.8f, 2 * R, line);
+              box(cx - 2.8f, cy - 6.5f, 5.6f, 13, Col{255, 255, 255, 0.9f * a}); // the shown car
+              for (const HudState::Blip& c : s.radar)
+                  if (c.x * c.x + c.z * c.z < 11.0f * 11.0f) box(cx + c.x * m - 2.8f, cy - c.z * m - 6.5f, 5.6f, 13, Col{210, 210, 215, 0.75f * a});
+          }
+          }
+
+          '''
+
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sub(h, '        std::string name; // the car\n', '        std::string name; // the car\n        s64 last_ms = -1;\n')
+          sub(h, '    std::vector<Rel> relative;\n', '    std::vector<Rel> relative;\n    float run_m = 0;\n')
+          sub(r, '        h.relative.clear();\n', '''        h.relative.clear();
+                  h.run_m = target < run_dist_.size() && !run_dist_[target].empty() ? run_dist_[target].back() : 0.0f;
+          ''')
+          sub(r, 'world_->car_short_name(i)});', 'world_->car_short_name(i), flow.car(i).last_lap_ms});')
+          sub(c, '    int ir_laps = 0;\n', '    int ir_laps = 0;\n    std::vector<s64> d_now, d_best; // this lap and the best: the time at every 5 m\n    s64 d_best_ms = -1;\n    float d_start = -1;\n')
+          # The old map is not drawn: the new display has its own.
+          sub(c, 'if (s.show_map && impl_->map_texture && !s.cars.empty()) {', 'if (false && s.show_map && impl_->map_texture && !s.cars.empty()) {')
+          t = open(c).read()
+          i = t.index('void RaceHud::Impl::draw_ir(const HudState& s) {')
+          j = t.index('// The course map with the cars on it', i)
+          open(c, 'w').write(t[:i] + NEW + t[j:])
+          CMRT
+      - name: Race engineer
+        run: |
+          python3 <<'ENG'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          r = 'src/gt4r/app/screen_race.cpp'
+          j = 'android/app/src/main/java/org/gt4revisited/gt4r/Spotter.java'
+
+          # Engineer messages wait their turn; the spotter's calls still cut in at once.
+          sub(j, 'if (ready && !words.isEmpty()) tts.speak(words, TextToSpeech.QUEUE_FLUSH, null, "spotter");',
+                 'boolean add = words.startsWith("+");\n            if (ready && !words.isEmpty()) tts.speak(add ? words.substring(1) : words, add ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH, loud, "spotter");')
+
+          # A louder voice: the speech plays in its own audio session with a loudness boost (where the phone's voice allows it).
+          sub(j, 'import android.speech.tts.TextToSpeech;\n', 'import android.content.Context;\nimport android.media.AudioManager;\nimport android.media.audiofx.LoudnessEnhancer;\nimport android.os.Bundle;\nimport android.speech.tts.TextToSpeech;\n')
+          sub(j, '    private static boolean ready;\n', '    private static boolean ready;\n    private static Bundle loud;\n    private static LoudnessEnhancer booster;\n')
+          sub(j, '                tts = new TextToSpeech(', '''                loud = new Bundle();
+                          try {
+                              AudioManager audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+                              int session = audio.generateAudioSessionId();
+                              booster = new LoudnessEnhancer(session);
+                              booster.setTargetGain(900); // millibels: +9 dB
+                              booster.setEnabled(true);
+                              loud.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, session);
+                          } catch (Exception e) {
+                              booster = null; // no boost on this phone: the voice at its usual level
+                          }
+                          tts = new TextToSpeech(''')
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          sub(h, 'float wind_x = 0, wind_z = 0, wind_speed = 0;', 'float wind_x = 0, wind_z = 0, wind_speed = 0;\n    long long sector_ms[3] = {-1, -1, -1};\n    int sector_mark[3] = {0, 0, 0}; // 1 faster than the best so far, 2 slower')
+
+          sub(r, 'void spotter_update(int now) {', 'bool engineer_finished = false;\nvoid spotter_update(int now) {')
+          sub(r, 'spotter_say(said == 3 ? "Three wide" : said == 1 ? "Car left" : said == 2 ? "Car right" : "Clear");\n}\n', r'''if (!engineer_finished) spotter_say(said == 3 ? "Three wide" : said == 1 ? "Car left" : said == 2 ? "Car right" : "+Clear");
+          }
+
+          std::string engineer_number(double v, int places) {
+              char b[32];
+              std::snprintf(b, sizeof b, "%.*f", places, v);
+              return b;
+          }
+
+          std::string engineer_time(long long ms) {
+              if (ms < 60000) return engineer_number(double(ms) / 1000.0, 3) + " seconds";
+              return std::to_string(ms / 60000) + (ms < 120000 ? " minute " : " minutes ") + engineer_number(double(ms % 60000) / 1000.0, 3) + " seconds";
+          }
+
+          std::string engineer_delta(long long t, long long best) {
+              if (best <= 0 || t == best) return "";
+              return t < best ? " " + engineer_time(best - t) + " faster." : " " + engineer_time(t - best) + " slower.";
+          }
+
+          // Sectors are thirds of the lap by distance. `front`, `back`: the cars one place ahead and behind.
+          struct EngineerNow {
+              int lap = 0, place = 0, field = 1;
+              float progress = -1, speed = 0, length = 0; // progress: 0..1 of the lap (-1: a course without laps)
+              long long lap_ms = -1, last_ms = -1, best_ms = -1;
+              double run_time = 0;
+              bool finished = false, has_front = false, has_back = false;
+              std::string front_name;
+              float front_gap = 0, back_gap = 0;
+          };
+
+          // What the screen shows: the same numbers the voice says.
+          struct EngineerBoard {
+              long long ms[3] = {-1, -1, -1};
+              int mark[3] = {0, 0, 0};
+          };
+
+          struct EngineerState {
+              int next = 1, lap = 0, said_place = 0, seen_place = 0;
+              long long mark1 = -1, mark2 = -1, last = -1, lap_best = -1, best[3] = {-1, -1, -1};
+              double previous = 1e30;
+              Uint64 changed = 0;
+              bool armed = false;
+              EngineerBoard board;
+          };
+
+          void engineer_sector(EngineerState& e, int i, long long t) {
+              e.board.ms[i] = t;
+              e.board.mark[i] = e.best[i] < 0 ? 0 : t < e.best[i] ? 1 : 2;
+              if (e.best[i] < 0 || t < e.best[i]) e.best[i] = t;
+          }
+
+          EngineerBoard engineer_update(const EngineerNow& n) {
+              static EngineerState e;
+              if (n.run_time < e.previous || n.lap < e.lap) { // a new race or a restart
+                  e = EngineerState{};
+                  e.last = n.last_ms, e.said_place = e.seen_place = n.place;
+                  engineer_finished = false;
+              }
+              e.previous = n.run_time, e.lap = n.lap;
+              const bool racing = n.field > 1;
+              const std::string ahead = n.has_front ? " Car ahead, " + n.front_name + ", gap " + engineer_number(std::fabs(n.front_gap), 1) + " seconds." : "";
+              const std::string behind = n.has_back ? " Car behind, gap " + engineer_number(std::fabs(n.back_gap), 1) + " seconds." : "";
+              if (!n.finished) e.armed = true;
+
+              // The lap: its third sector, its time against the best, then the place and the car ahead.
+              if (n.last_ms > 0 && n.last_ms != e.last) {
+                  std::string words = "+";
+                  if (e.mark2 > 0 && n.last_ms > e.mark2) {
+                      engineer_sector(e, 2, n.last_ms - e.mark2);
+                      words += "Sector three, " + engineer_time(e.board.ms[2]) + ". ";
+                  }
+                  words += "Lap time, " + engineer_time(n.last_ms) + "." + engineer_delta(n.last_ms, e.lap_best);
+                  if (racing && !n.finished) words += " Position " + std::to_string(n.place) + "." + ahead;
+                  spotter_say(words.c_str());
+                  if (e.lap_best < 0 || n.last_ms < e.lap_best) e.lap_best = n.last_ms;
+                  e.last = n.last_ms, e.next = 1, e.mark1 = e.mark2 = -1, e.said_place = e.seen_place = n.place;
+                  return e.board;
+              }
+
+              if (n.finished) {
+                  if (e.armed && !engineer_finished && racing) {
+                      const std::string place = std::to_string(n.place);
+                      const std::string words = n.place <= 10
+                          ? "+Yes, you finished in position " + place + ". That is a good result, great job!"
+                          : "+You finished in position " + place + ". Maybe we were unlucky today. We need to improve our performance.";
+                      spotter_say(words.c_str());
+                      engineer_finished = true;
+                  }
+                  return e.board;
+              }
+
+              // Sectors one and two, the time set back to the moment the line was passed.
+              if (n.progress >= 0 && n.lap_ms > 3000 && e.next <= 2) {
+                  const float line = float(e.next) / 3.0f;
+                  if (n.progress >= line && n.progress < line + 0.1f) {
+                      long long t = n.lap_ms;
+                      if (n.speed > 5) t -= (long long)((n.progress - line) * n.length / n.speed * 1000.0f);
+                      std::string words = "+";
+                      if (e.next == 1) {
+                          if (n.best_ms > 0 && (e.lap_best < 0 || n.best_ms < e.lap_best)) e.lap_best = n.best_ms;
+                          e.board = EngineerBoard{};
+                          e.mark1 = t;
+                          const long long before = e.best[0];
+                          engineer_sector(e, 0, t);
+                          words += "Sector one, " + engineer_time(t) + "." + (racing ? ahead : engineer_delta(t, before));
+                      } else {
+                          e.mark2 = t;
+                          if (e.mark1 > 0) {
+                              const long long before = e.best[1];
+                              engineer_sector(e, 1, t - e.mark1);
+                              words += "Sector two, " + engineer_time(e.board.ms[1]) + "." + (racing ? behind : engineer_delta(e.board.ms[1], before));
+                          }
+                      }
+                      if (words.size() > 1) spotter_say(words.c_str());
+                      ++e.next;
+                  }
+              }
+
+              // A change of place, once it has held for 1.5 seconds: the new car ahead.
+              const Uint64 ms = SDL_GetTicks();
+              if (n.place != e.seen_place) e.seen_place = n.place, e.changed = ms;
+              if (racing && e.seen_place != e.said_place && ms - e.changed > 1500) {
+                  e.said_place = e.seen_place;
+                  std::string words = "+Position " + std::to_string(n.place) + ".";
+                  words += n.place == 1 ? std::string(" You are leading.") : ahead;
+                  spotter_say(words.c_str());
+              }
+              return e.board;
+          }
+          ''')
+
+          # The race's figures for the engineer, once the lap's times are filled in.
+          mark = '        h.time = double(flow.time_ms()) / 1000;\n'
+          sub(r, mark, '''        for (int i = 0; i < 3; ++i) h.sector_ms[i] = -1, h.sector_mark[i] = 0;
+                  if (!replaying_ && !watched_ && !menu_scene_ && target == 0 && target < cars.size()) {
+                      EngineerNow n;
+                      n.lap = h.lap, n.place = h.place, n.field = int(cars.size());
+                      n.lap_ms = h.lap_ms, n.last_ms = h.last_ms, n.best_ms = h.best_ms;
+                      n.run_time = world_->run_time();
+                      n.finished = flow.car(target).finished;
+                      n.speed = cars[target].speed, n.length = world_->lap_length();
+                      if (n.length > 100 && !h.no_lap) n.progress = std::clamp(cars[target].course_v / n.length, 0.0f, 1.0f);
+                      for (const HudState::Rel& c : h.relative) {
+                          if (c.me) continue;
+                          if (c.place == h.place - 1) n.has_front = true, n.front_name = c.name, n.front_gap = c.gap;
+                          if (c.place == h.place + 1) n.has_back = true, n.back_gap = c.gap;
+                      }
+                      const EngineerBoard board = engineer_update(n);
+                      for (int i = 0; i < 3; ++i) h.sector_ms[i] = board.ms[i], h.sector_mark[i] = board.mark[i];
+                  }
+          ''' + mark)
+
+          # The sector times on the screen, under the leaderboard.
+          spot = '    // Delta bar (top middle) with the lap times.\n'
+          sub(c, spot, '''    // Sector times (under the leaderboard): green faster than the best so far, yellow slower.
+              if (!s.no_lap) {
+                  const float y = head + 44 + 14.0f * float(s.relative.size());
+                  const char* names[3] = {"S1", "S2", "S3"};
+                  for (int i = 0; i < 3; ++i) {
+                      const float x = left + 65.75f * float(i);
+                      const long long ms = s.sector_ms[i];
+                      box(x, y, 64.5f, 24, dark);
+                      box(x, y + 22, 64.5f, 2, s.sector_mark[i] == 1 ? green : s.sector_mark[i] == 2 ? gold : lite);
+                      text(tiny, x + 32, y + 9, grey, names[i], kCentered);
+                      std::string value = "--.---";
+                      if (ms >= 60000) value = time(ms);
+                      else if (ms >= 0) value = fmt("%.3f", double(ms) / 1000.0);
+                      text(small, x + 32, y + 20, white, value, kCentered);
+                  }
+              }
+
+          ''' + spot)
+
+          t = open(r).read()
+          open(r, 'w').write('#include <cmath>\n#include <cstdio>\n#include <string>\n' + t)
+          ENG
+      - name: Suara engineer ditanam ke APK
+        run: |
+          set -e
+          base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          name=vits-piper-en_GB-northern_english_male-medium
+          mkdir -p android/app/libs android/app/src/main/assets/engineer-voice
+          curl -sSLf --retry 3 -o android/app/libs/sherpa-onnx.aar $base/v1.12.21/sherpa-onnx-1.12.21.aar
+          curl -sSLf --retry 3 -o /tmp/voice.tar.bz2 $base/tts-models/$name.tar.bz2
+          tar xjf /tmp/voice.tar.bz2 -C /tmp
+          v=android/app/src/main/assets/engineer-voice
+          cp /tmp/$name/en_GB-northern_english_male-medium.onnx $v/model.onnx
+          cp /tmp/$name/tokens.txt /tmp/$name/MODEL_CARD $v/
+          cp -r /tmp/$name/espeak-ng-data $v/
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          dependencies {
+              implementation files('libs/sherpa-onnx.aar')
+              implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+          }
+          GRADLE
+          cat > android/app/src/main/java/org/gt4revisited/gt4r/Spotter.java <<'JAVA'
+          package org.gt4revisited.gt4r;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.res.AssetManager;
+          import android.media.AudioAttributes;
+          import android.media.AudioFormat;
+          import android.media.AudioTrack;
+          import android.media.audiofx.LoudnessEnhancer;
+          import android.util.Log;
+          import com.k2fsa.sherpa.onnx.GeneratedAudio;
+          import com.k2fsa.sherpa.onnx.OfflineTts;
+          import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
+          import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
+          import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.concurrent.LinkedBlockingQueue;
+
+          /** The engineer's voice, carried in the APK (Piper "northern_english_male" through sherpa-onnx). */
+          public final class Spotter {
+              private static final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>();
+              private static volatile int cut; // counts the calls that interrupt
+              private static Thread worker;
+
+              public static synchronized void say(final Activity activity, final String words) {
+                  if (words.isEmpty()) return;
+                  boolean add = words.startsWith("+");
+                  if (!add) { // the spotter's calls cut in at once
+                      queue.clear();
+                      cut++;
+                  }
+                  queue.add(add ? words.substring(1) : words);
+                  if (worker == null) {
+                      final Context app = activity.getApplicationContext();
+                      worker = new Thread(() -> run(app), "engineer-voice");
+                      worker.setDaemon(true);
+                      worker.start();
+                  }
+              }
+
+              private static void run(Context app) {
+                  try {
+                      File dir = new File(app.getFilesDir(), "engineer-voice");
+                      File done = new File(dir, "done-1");
+                      if (!done.exists()) {
+                          copy(app.getAssets(), "engineer-voice", dir);
+                          done.createNewFile();
+                      }
+                      OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
+                      vits.setModel(new File(dir, "model.onnx").getPath());
+                      vits.setTokens(new File(dir, "tokens.txt").getPath());
+                      vits.setDataDir(new File(dir, "espeak-ng-data").getPath());
+                      vits.setNoiseScale(0.35f);
+                      vits.setNoiseScaleW(0.5f);
+                      OfflineTtsModelConfig model = new OfflineTtsModelConfig();
+                      model.setVits(vits);
+                      model.setNumThreads(1); // the game needs the other cores
+                      OfflineTtsConfig config = new OfflineTtsConfig();
+                      config.setModel(model);
+                      OfflineTts tts = new OfflineTts(null, config);
+                      while (true) {
+                          String words = queue.take();
+                          int mine = cut;
+                          GeneratedAudio audio = tts.generate(words, 0, 1.15f);
+                          if (mine == cut) play(audio.getSamples(), audio.getSampleRate(), mine);
+                      }
+                  } catch (Throwable e) {
+                      Log.e("Spotter", "engineer voice failed", e);
+                  }
+              }
+
+              private static void play(float[] samples, int rate, int mine) throws InterruptedException {
+                  if (samples.length == 0) return;
+                  short[] pcm = new short[samples.length];
+                  for (int i = 0; i < pcm.length; i++) pcm[i] = (short) (Math.max(-1f, Math.min(1f, samples[i] * 0.9f)) * 32767);
+                  AudioTrack track = new AudioTrack.Builder()
+                          .setAudioAttributes(new AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_GAME)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                  .build())
+                          .setAudioFormat(new AudioFormat.Builder()
+                                  .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                  .setSampleRate(rate)
+                                  .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                  .build())
+                          .setTransferMode(AudioTrack.MODE_STATIC)
+                          .setBufferSizeInBytes(pcm.length * 2)
+                          .build();
+                  LoudnessEnhancer booster = null;
+                  try {
+                      try {
+                          booster = new LoudnessEnhancer(track.getAudioSessionId());
+                          booster.setTargetGain(600); // millibels
+                          booster.setEnabled(true);
+                      } catch (Exception e) {
+                          // no boost on this phone
+                      }
+                      track.write(pcm, 0, pcm.length);
+                      track.play();
+                      long end = System.currentTimeMillis() + pcm.length * 1000L / rate + 100;
+                      while (mine == cut && System.currentTimeMillis() < end) Thread.sleep(20);
+                      track.stop();
+                  } finally {
+                      if (booster != null) booster.release();
+                      track.release();
+                  }
+              }
+
+              private static void copy(AssetManager assets, String from, File to) throws IOException {
+                  String[] names = assets.list(from);
+                  if (names != null && names.length > 0) {
+                      to.mkdirs();
+                      for (String name : names) copy(assets, from + "/" + name, new File(to, name));
+                      return;
+                  }
+                  try (InputStream in = assets.open(from); OutputStream out = new FileOutputStream(to)) {
+                      byte[] buffer = new byte[65536];
+                      for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                  }
+              }
+          }
+          JAVA
+      - name: Best lap di leaderboard, tanpa pop-up
+        run: |
+          python3 <<'SEK'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          r = 'src/gt4r/app/screen_race.cpp'
+          c = 'src/gt4r/app/race_hud.cpp'
+
+          # The game's section time pop-up is not shown (a mission's gap stays).
+          sub(r, 'if (split_steps_ >= 0 && split_steps_ < 200 && (event_steps_ < 0 || event_steps_ >= 200)) {',
+                 'if (!split_timed_ && split_steps_ >= 0 && split_steps_ < 200 && (event_steps_ < 0 || event_steps_ >= 200)) {')
+          # Nor the lap time pop-up at the line (license and machine tests keep theirs).
+          sub(r, 'if (event_steps_ >= 0 && event_steps_ < 200 && !(watched_ && flow.player_finished())) {',
+                 'if ((!machine_line_.empty() || license_line_ms_ >= 0) && event_steps_ >= 0 && event_steps_ < 200 && !(watched_ && flow.player_finished())) {')
+
+          # The best lap moves from under the timer into the leaderboard.
+          sub(c, 'text(tiny, 320, y + 40, grey, "BEST " + time(s.best_ms), kCentered);', '')
+          sub(c, 'const float y = head + 44 + 14.0f * float(s.relative.size());', 'const float y = head + 58 + 14.0f * float(s.relative.size());')
+          sub(c, '// Sector times (under the leaderboard)', '''// Best lap: the leaderboard's last row.
+              if (!s.no_lap) {
+                  const float y = head + 41 + 14.0f * float(s.relative.size());
+                  box(left, y, 196, 13, dark);
+                  text(tiny, left + 6, y + 10, grey, "BEST LAP");
+                  text(tiny, left + 191, y + 10, white, time(s.best_ms), kEndsAtPen);
+              }
+
+              // Sector times (under the leaderboard)''')
+
+          # Fastest lap: a purple FL beside the name of the car that holds it.
+          sub('src/gt4r/app/race_hud.h', 'std::string name; // the car\n        s64 last_ms = -1;\n', 'std::string name; // the car\n        s64 last_ms = -1;\n        bool fastest = false;\n')
+          sub(r, 'world_->car_short_name(i), flow.car(i).last_lap_ms});', '''world_->car_short_name(i), flow.car(i).last_lap_ms, [&] {
+                              const s64 mine = flow.car(i).best_lap_ms;
+                              if (mine <= 0) return false;
+                              for (size_t k = 0; k < cars.size(); ++k) {
+                                  const s64 other = flow.car(k).best_lap_ms;
+                                  if (other > 0 && (other < mine || (other == mine && k < size_t(i)))) return false;
+                              }
+                              return true;
+                          }()});''')
+          sub(c, 'text(tiny, x + 23, ry + 10, white, cut(c.name, 17));', '''text(tiny, x + 23, ry + 10, white, cut(c.name, c.fastest ? 13 : 17));
+                      if (c.fastest) {
+                          box(x + 104, ry + 1.5f, 12, 10, Col{170, 60, 255, 1});
+                          text(tiny, x + 110, ry + 10, white, "FL", kCentered);
+                      }''')
+
+          # The bottom cluster (pedals, wheel, gearbox, fuel) at 80%, about its bottom middle.
+          K = 'const float cx = 320, cy = bottom - 46;'
+          sub(c, 'auto box = [&](float x, float y, float w, float h, Col c) {', 'float zk = 1; // the size of what is being drawn\n    auto box = [&](float x, float y, float w, float h, Col c) {\n        x = 320 + (x - 320) * zk, y = bottom + (y - bottom) * zk, w *= zk, h *= zk;\n       ')
+          sub(c, 'auto arc = [&](float cx, float cy, float r0, float r1, float a0, float a1, Col c) {', 'auto arc = [&](float cx, float cy, float r0, float r1, float a0, float a1, Col c) {\n        cx = 320 + (cx - 320) * zk, cy = bottom + (cy - bottom) * zk, r0 *= zk, r1 *= zk;')
+          sub(c, 'auto text = [&](const FontSpec& f, float x, float y, u32 color, const std::string& words, int flags = 0) {', 'auto text = [&](const FontSpec& f, float x, float y, u32 color, const std::string& words, int flags = 0) {\n        x = 320 + (x - 320) * zk, y = bottom + (y - bottom) * zk;')
+          sub(c, '// Gearbox (bottom middle)', 'zk = 0.8f;\n    // Gearbox (bottom middle)')
+          sub(c, K, K + '\n        const FontSpec tiny = font("hn_20R", 40, 1), mid = font("hn_20R", 76, 1), big = font("hn_20R", 132, 1);')
+          sub(c, '// Tyres (right)', 'zk = 1;\n    // Tyres (right)')
+          SEK
+      - name: Bendera (yellow, finish) dan pit di leaderboard
+        run: |
+          python3 <<'FLAG'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sub(h, 'bool fastest = false;\n', 'bool fastest = false;\n        bool pit = false;\n')
+          sub(h, '    float run_m = 0;\n', '    float run_m = 0;\n    bool yellow = false, finished = false;\n    int yellow_sectors = 0; // bits 0..2: the sectors under yellow\n    std::vector<Dot> line; // the road, for the map\n    std::vector<int> line_sector;\n    int my_sector = -1;\n')
+
+          # On the pit lane: two wheels or more on its road.
+          sub(r, '}()});', '''}(), [&] {
+              int lane = 0;
+              if (size_t(i) < cars.size())
+                  for (const race::WheelState& w : cars[i].wheels)
+                      if (w.on_ground && (w.surface & 1)) ++lane;
+              return lane >= 2;
+          }()});''')
+
+          # Yellow flag: a racing car with three wheels on grass, gravel or sand (the game's own off-course ground), held 3 s.
+          mark = '        h.time = double(flow.time_ms()) / 1000;\n'
+          sub(r, mark, '''        h.finished = flow.player_finished();
+                  {
+                      // A yellow per sector (thirds of the lap; the last one: a course without a lap length).
+                      static double until[4] = {-1, -1, -1, -1}, said[4] = {-100, -100, -100, -100}, previous = 1e30;
+                      static bool said_final = false;
+                      static int last_sector = -1;
+                      const double now = world_->run_time();
+                      if (now < previous) { // a new race or a restart
+                          for (int k = 0; k < 4; ++k) until[k] = -1, said[k] = -100;
+                          said_final = false;
+                          last_sector = -1;
+                      }
+                      previous = now;
+                      const float length = world_->lap_length();
+                      const bool voice = !replaying_ && !watched_ && !menu_scene_ && target == 0 && !engineer_finished;
+                      for (size_t i = 0; i < cars.size(); ++i) {
+                          if (flow.car(i).finished) continue;
+                          int off = 0, lane = 0;
+                          for (const race::WheelState& w : cars[i].wheels) {
+                              if (!w.on_ground) continue;
+                              if (world_->soft_material(w.material)) ++off;
+                              if (w.surface & 1) ++lane;
+                          }
+                          if (off < 3 || lane != 0) continue;
+                          int s = 3;
+                          if (length > 100 && !h.no_lap) s = std::clamp(int(cars[i].course_v / length * 3.0f), 0, 2);
+                          // Said as the sector turns yellow, not again within 10 s.
+                          if (voice && now >= until[s] && now - said[s] > 10) {
+                              static const char* const kWords[4] = {"+Yellow flag, sector one.", "+Yellow flag, sector two.",
+                                                                    "+Yellow flag, sector three.", "+Yellow flag."};
+                              spotter_say(kWords[s]);
+                              said[s] = now;
+                          }
+                          until[s] = now + 3;
+                      }
+                      {
+                          // The road for the map, in thirds of the lap by distance.
+                          const bool sectors = length > 100 && !h.no_lap;
+                          auto sector_of = [&](float v) { return sectors ? std::clamp(int(v / length * 3.0f), 0, 2) : -1; };
+                          std::vector<std::pair<float, size_t>> order;
+                          const auto& points = world_->course().road().checkpoints;
+                          for (size_t i = 0; i < points.size(); ++i) order.push_back({points[i].v, i});
+                          std::sort(order.begin(), order.end());
+                          h.line.clear(), h.line_sector.clear();
+                          for (const auto& [v, i] : order) h.line.push_back({points[i].middle.x, points[i].middle.z}), h.line_sector.push_back(sector_of(v));
+                          h.my_sector = target < cars.size() ? sector_of(cars[target].course_v) : -1;
+                          if (h.my_sector >= 0) {
+                              if (last_sector < 0) last_sector = h.my_sector;
+                              else if (h.my_sector == (last_sector + 1) % 3) { // the next one, forward
+                                  static const char* const kEnter[3] = {"+Entering sector one.", "+Entering sector two.", "+Entering sector three."};
+                                  if (voice && !h.finished) spotter_say(kEnter[h.my_sector]);
+                                  last_sector = h.my_sector;
+                              } else if (h.my_sector != (last_sector + 2) % 3) {
+                                  last_sector = h.my_sector;
+                              }
+                          }
+                      }
+                      h.yellow = now < until[0] || now < until[1] || now < until[2] || now < until[3];
+                      h.yellow_sectors = 0;
+                      for (int k = 0; k < 3; ++k)
+                          if (now < until[k]) h.yellow_sectors |= 1 << k;
+                      if (voice && !said_final && !h.no_lap && h.laps > 1 && h.lap >= h.laps && !h.finished) {
+                          spotter_say("+Final lap. This is the last one, keep it clean.");
+                          said_final = true;
+                      }
+                  }
+          ''' + mark)
+
+          # The display stays 4 s after the finish (before: 1 s), so the chequered flag is seen.
+          sub(r, 't < 1 ? 1.0f : std::max(0.0f, 1 - (t - 1) / 0.25f)', 't < 4 ? 1.0f : std::max(0.0f, 1 - (t - 4) / 0.25f)')
+
+          # The flag strip: green, yellow, final lap, chequered.
+          sub(c, 'box(x, y + 18, w, 11, final_lap ? pure : green);', 'box(x, y + 18, w, 11, s.yellow ? gold : final_lap ? pure : green);')
+          sub(c, 'text(tiny, x + w * 0.5f, y + 27, black, final_lap ? "FINAL LAP" : "GREEN FLAG", kCentered);', '''text(tiny, x + w * 0.5f, y + 27, black, s.yellow ? std::string("YELLOW FLAG") + (s.yellow_sectors & 1 ? " S1" : "") + (s.yellow_sectors & 2 ? " S2" : "") + (s.yellow_sectors & 4 ? " S3" : "") : final_lap ? "FINAL LAP" : "GREEN FLAG", kCentered);
+                  if (s.finished) {
+                      for (int col = 0; col < 28; ++col)
+                          for (int row = 0; row < 2; ++row)
+                              box(x + 7.0f * float(col), y + 18 + 5.5f * float(row), 7, 5.5f, (col + row) % 2 ? Col{0, 0, 0, 1} : Col{255, 255, 255, 1});
+                      box(x + w * 0.5f - 30, y + 18, 60, 11, Col{0, 0, 0, 1});
+                      text(tiny, x + w * 0.5f, y + 27, white, "FINISH", kCentered);
+                  }''')
+
+          # The pit badge beside the name (left of FL when the car has both).
+          sub(c, 'cut(c.name, c.fastest ? 13 : 17));', '''cut(c.name, c.pit && c.fastest ? 10 : c.pit || c.fastest ? 13 : 17));
+                      if (c.pit) {
+                          const float px = x + (c.fastest ? 85 : 101);
+                          box(px, ry + 1.5f, 17, 10, Col{255, 140, 0, 1});
+                          text(tiny, px + 8.5f, ry + 10, black, "PIT", kCentered);
+                      }''')
+          FLAG
+      - name: Perbaikan gap bawaan dan HUD replay
+        run: |
+          python3 <<'FIX'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The game's gap line and the car's picture beside it are not shown (missions and license tests keep theirs).
+          gap = 'if (notice_time_ >= 0 && notice_time_ < 3.15 && !shown_race_) {'
+          sub(r, gap, '''if (!flow.setup().mission && !is_license(setup_.sequence))
+                      h.event_gap.clear(), h.event_gap_opacity = 0, h.event_gap_car = -1, h.event_gap_lead = false;
+                  ''' + gap)
+
+          # The new display in replays too (with the replay's Screen Display on; off stays bare).
+          # (after the replay's plate is set up, so it can still be drawn)
+          spot = '    if (mod) {\n        impl_->draw_mod(s);\n'
+          sub(c, spot, '''    if (s.replay && !s.bspec && !s.license) {
+                  edge.reset();
+                  impl_->draw_words(s);
+                  impl_->draw_ir(s);
+                  draw_plate();
+                  return;
+              }
+          ''' + spot)
+          # GT7 style or a mod HUD chosen in Options is shown in place of ours.
+          sub(c, 'if (!s.replay && !s.bspec && !s.license) { // the sim-style display',
+              'if (!s.replay && !s.bspec && !s.license && !s.gt7 && !(s.mod && !impl_->mod_id.empty())) { // the sim-style display')
+          # Sectors are not timed in a replay.
+          sub(c, 'const long long ms = s.sector_ms[i];', 'if (s.replay) break;\n            const long long ms = s.sector_ms[i];')
+
+          # A replay's leaderboard: the race's distances only up to the step being shown.
+          sub(r, '        h.relative.clear();\n', '''        h.relative.clear();
+                  const size_t seen = replaying_ ? size_t(std::max<long long>(1, static_cast<long long>(flow.steps_since_start()) + 1)) : size_t(-1);
+                  auto upto = [seen](const std::vector<float>& d) { return std::span<const float>(d.data(), std::min(d.size(), seen)); };
+          ''')
+          sub(r, 'run_dist_[target].back() : 0.0f;', 'upto(run_dist_[target]).back() : 0.0f;')
+          sub(r, 'const std::vector<float>& mine = run_dist_[target];', 'const std::span<const float> mine = upto(run_dist_[target]);')
+          sub(r, 'order.push_back({run_dist_[i].back(), i});', 'order.push_back({upto(run_dist_[i]).back(), i});')
+          sub(r, 'const std::vector<float>& lead = ahead ? run_dist_[i] : mine;', 'const std::span<const float> lead = ahead ? upto(run_dist_[i]) : mine;')
+          FIX
+      - name: Tata letak baru (delta di atas)
+        run: |
+          python3 <<'LAYOUT'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sub(h, 'bool pit = false;\n', 'bool pit = false;\n        int moved = 0; // places gained since the start\n')
+          sub(h, '    int my_sector = -1;\n', '    int my_sector = -1;\n    struct Pin { float x, z; int place; bool me; };\n    std::vector<Pin> pins; // the cars on the map\n')
+          sub(c, '    int ir_laps = 0;\n', '    int ir_laps = 0;\n    long long ir_sector[3] = {-1, -1, -1}; // the best sectors\n    double ir_time = 0;\n')
+
+          # The cars' places for the map, and each one's places gained since the start.
+          mark = '        h.time = double(flow.time_ms()) / 1000;\n'
+          sub(r, mark, '''        {
+                      static int grid[32] = {};
+                      static double before = 1e30;
+                      const double now = world_->run_time();
+                      if (now < before)
+                          for (int& g : grid) g = 0;
+                      before = now;
+                      h.pins.clear();
+                      for (size_t i = 0; i < cars.size(); ++i) {
+                          const int place = int(flow.place(i));
+                          if (i < 32 && grid[i] <= 0) grid[i] = place;
+                          h.pins.push_back({cars[i].position.x, cars[i].position.z, place, i == target});
+                          for (auto& rel : h.relative)
+                              if (i < 32 && int(rel.place) == place) rel.moved = grid[i] - place;
+                      }
+                      if (target == 0 && !replaying_ && ghost_car())
+                          h.pins.push_back({ghost_car()->position.x, ghost_car()->position.z, 0, false});
+                  }
+          ''' + mark)
+
+          # The display, drawn anew: the reference's arrangement, the delta bar at the very top.
+          NEW = r'''void RaceHud::Impl::draw_ir(const HudState& s) {
+              const float o = std::clamp(s.opacity, 0.0f, 1.0f), side = game_area::side(), top = game_area::top();
+              const float left = 6 - side, right = 640 + side - 6, head = 6 - top, bottom = 480 + top - 6 - (s.bspec && s.help && !s.replay ? 40.0f : 0.0f);
+              const FontSpec tiny = font("hn_20R", 50, 1), small = font("hn_20R", 62, 1);
+              constexpr u32 white = 0x80C8C8C8u, grey = 0x80909090u, black = 0x80101010u, yellow = 0x8020C8F0u, amber = 0x8020B8FFu, violet = 0x80FF78C8u;
+              struct Col { u8 r, g, b; float a; };
+              const Col bg{0, 0, 0, 0.65f}, dark{0, 0, 0, 0.82f}, lite{255, 255, 255, 0.16f}, pure{245, 245, 245, 1};
+              const Col red{255, 31, 31, 1}, green{9, 207, 46, 1}, lime{0, 255, 133, 1}, gold{255, 228, 0, 1};
+              const Col orange{255, 140, 0, 1}, purple{170, 60, 255, 1}, ink{0, 0, 0, 1}, mine{255, 200, 40, 1};
+              float zk = 1; // the bottom cluster's size, about its bottom middle
+              auto box = [&](float x, float y, float w, float h, Col c) {
+                  x = 320 + (x - 320) * zk, y = bottom + (y - bottom) * zk, w *= zk, h *= zk;
+                  quad(x, y, w, h, c.r, c.g, c.b, c.a * o);
+              };
+              // A ring's piece from angle a0 to a1 (0 up, clockwise); r0 = 0 is a filled disc.
+              auto arc = [&](float cx, float cy, float r0, float r1, float a0, float a1, Col c) {
+                  cx = 320 + (cx - 320) * zk, cy = bottom + (cy - bottom) * zk, r0 *= zk, r1 *= zk;
+                  const int n = std::max(1, int((a1 - a0) * 6));
+                  std::vector<SDL_Vertex> v;
+                  auto at = [&](float rr, float a) { return vertex(cx + rr * std::sin(a), cy - rr * std::cos(a), c.r, c.g, c.b, c.a * o); };
+                  for (int i = 0; i < n; ++i) {
+                      const float p = a0 + (a1 - a0) * float(i) / float(n), q = a0 + (a1 - a0) * float(i + 1) / float(n);
+                      v.insert(v.end(), {at(r0, p), at(r1, p), at(r1, q), at(r0, p), at(r1, q), at(r0, q)});
+                  }
+                  triangles(v);
+              };
+              auto dot = [&](float cx, float cy, float rr, Col c) { arc(cx, cy, 0, rr, 0, 2 * kPi, c); };
+              auto text = [&](const FontSpec& f, float x, float y, u32 color, const std::string& words, int flags = 0) {
+                  x = 320 + (x - 320) * zk, y = bottom + (y - bottom) * zk;
+                  draw_text(f, x, y, flags, color, o, words);
+              };
+              char b[64];
+              auto fmt = [&](const char* f, double v) {
+                  std::snprintf(b, sizeof b, f, v);
+                  return std::string(b);
+              };
+              auto time = [&](s64 ms) {
+                  if (ms < 0) return std::string("-:--.---");
+                  std::snprintf(b, sizeof b, "%d:%02d.%03d", int(ms / 60000), int(ms / 1000 % 60), int(ms % 1000));
+                  return std::string(b);
+              };
+              auto cut = [](const std::string& name, size_t most) { // long names are cut, between characters
+                  size_t n = std::min(name.size(), most);
+                  while (n > 0 && n < name.size() && (name[n] & 0xC0) == 0x80) --n;
+                  return name.substr(0, n);
+              };
+
+              // Fuel used per lap, the delta to the best lap (by distance, every 5 m) and the best sectors.
+              if (s.lap < ir_lap || ir_lap == 0 || s.time < ir_time - 1) {
+                  if (s.lap < ir_lap || s.time < ir_time - 1) {
+                      d_best.clear(), d_best_ms = -1;
+                      for (long long& t : ir_sector) t = -1;
+                  }
+                  ir_used = 0, ir_laps = 0, ir_fuel = s.fuel, ir_lap = s.lap;
+                  d_now.clear(), d_start = -1;
+              } else if (s.lap > ir_lap) {
+                  const float used = ir_fuel - s.fuel;
+                  if (used > 0) ir_used += used, ++ir_laps;
+                  if (d_start >= 0 && d_now.size() > 20 && s.last_ms > 0 && (d_best_ms < 0 || s.last_ms < d_best_ms)) d_best = d_now, d_best_ms = s.last_ms;
+                  d_now.clear(), d_start = s.run_m;
+                  ir_fuel = s.fuel, ir_lap = s.lap;
+              }
+              ir_time = s.time;
+              for (int i = 0; i < 3; ++i)
+                  if (s.sector_ms[i] > 0 && (ir_sector[i] < 0 || s.sector_ms[i] < ir_sector[i])) ir_sector[i] = s.sector_ms[i];
+              std::optional<float> delta;
+              if (d_start >= 0 && s.lap_ms >= 0 && s.run_m >= d_start) {
+                  const size_t at = size_t((s.run_m - d_start) / 5.0f);
+                  if (at < 20000) {
+                      while (d_now.size() <= at) d_now.push_back(s.lap_ms);
+                      if (at > 2 && at < d_best.size()) delta = float(s.lap_ms - d_best[at]) / 1000.0f;
+                  }
+              }
+
+              // Delta bar: at the very top, above the buttons.
+              if (!s.no_lap) {
+                  const float x = 320 - 107, y = head - 4;
+                  box(x, y, 214, 12, bg);
+                  if (delta) {
+                      const float k = std::clamp(*delta / 2.0f, -1.0f, 1.0f) * 107; // the bar's end: 2 seconds
+                      box(k < 0 ? 320 + k : 320, y + 1, std::fabs(k), 10, *delta <= 0 ? lime : red);
+                      box(x - 50, y - 1, 46, 14, dark);
+                      text(small, x - 27, y + 10, white, fmt("%+.2f", *delta), kCentered);
+                  }
+                  box(319.5f, y, 1, 12, pure);
+              }
+
+              // Leaderboard (top left): session and flag, the wind, the cars around.
+              {
+                  const float x = left, y = head, w = 267;
+                  box(x, y, 144, 19, dark);
+                  const s64 total = s64(s.time * 1000);
+                  std::snprintf(b, sizeof b, "RACE %d:%02d", int(total / 60000), int(total / 1000 % 60));
+                  text(small, x + 6, y + 13, white, b);
+                  if (!s.no_lap) {
+                      std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);
+                      text(small, x + 138, y + 13, white, b, kEndsAtPen);
+                  }
+                  const bool final_lap = s.laps > 1 && s.lap >= s.laps;
+                  box(x + 144, y, 123, 19, s.yellow ? gold : final_lap ? pure : green);
+                  if (s.finished) {
+                      for (int col = 0; col < 16; ++col)
+                          for (int row = 0; row < 3; ++row)
+                              box(x + 144 + 7.6875f * float(col), y + 19.0f / 3 * float(row), 7.6875f, 19.0f / 3, (col + row) % 2 ? ink : pure);
+                      box(x + 175, y + 3, 61, 13, ink);
+                      text(small, x + 205.5f, y + 13, white, "FINISH", kCentered);
+                  } else if (s.yellow) {
+                      std::string flag = "YELLOW FLAG";
+                      for (int i = 0; i < 3; ++i)
+                          if (s.yellow_sectors & (1 << i)) flag += " S" + std::to_string(i + 1);
+                      text(tiny, x + 205.5f, y + 13, black, flag, kCentered);
+                  } else {
+                      text(small, x + 205.5f, y + 13, black, final_lap ? "FINAL LAP" : "GREEN FLAG", kCentered);
+                  }
+
+                  box(x, y + 19, 144, 19, bg);
+                  box(x + 144, y + 19, 123, 19, dark);
+                  const float len = std::sqrt(s.wind_x * s.wind_x + s.wind_z * s.wind_z);
+                  if (len > 0.001f) { // where the air goes, seen from the shown car (up: a tailwind)
+                      const float ux = s.wind_x / len, uy = -s.wind_z / len, cx = x + 14, cy = y + 28.5f;
+                      auto pt = [&](float along, float across) { return vertex(cx + (ux * along - uy * across) * 0.8f, cy + (uy * along + ux * across) * 0.8f, 240, 240, 240, o); };
+                      triangles({pt(9, 0), pt(0, -6), pt(0, 6)});
+                      triangles({pt(0, -2.5f), pt(-8, -2.5f), pt(-8, 2.5f), pt(0, -2.5f), pt(-8, 2.5f), pt(0, 2.5f)});
+                  }
+                  text(tiny, x + 26, y + 32, grey, fmt("WIND %.1f m/s", s.wind_speed));
+                  text(tiny, x + 160, y + 32, white, "Pos", kCentered);
+                  text(tiny, x + 199, y + 32, white, "Int", kCentered);
+                  text(tiny, x + 239, y + 32, white, "Last", kCentered);
+
+                  for (size_t i = 0; i < s.relative.size(); ++i) {
+                      const HudState::Rel& c = s.relative[i];
+                      const float ry = y + 38 + 19 * float(i);
+                      box(x, ry, w, 18, c.me ? Col{80, 74, 50, 0.9f} : i % 2 ? Col{20, 20, 24, 0.75f} : dark);
+                      box(x + 2, ry + 2, 15, 14, c.me ? mine : pure);
+                      std::snprintf(b, sizeof b, "%d", c.place);
+                      text(tiny, x + 9.5f, ry + 12.5f, black, b, kCentered);
+                      const bool both = c.pit && c.fastest;
+                      text(tiny, x + 23, ry + 12.5f, c.me ? amber : white, cut(c.name, both ? 11 : c.pit || c.fastest ? 14 : 17));
+                      if (c.fastest) {
+                          box(x + 123, ry + 4, 15, 11, purple);
+                          text(tiny, x + 130.5f, ry + 12.5f, white, "FL", kCentered);
+                      }
+                      if (c.pit) {
+                          const float px = x + (c.fastest ? 101 : 119);
+                          box(px, ry + 4, 19, 11, orange);
+                          text(tiny, px + 9.5f, ry + 12.5f, black, "PIT", kCentered);
+                      }
+                      if (c.moved != 0) { // places gained or lost since the start
+                          const float cx = x + 152, cy = ry + 9, up = c.moved > 0 ? 1.0f : -1.0f;
+                          const Col tone = c.moved > 0 ? green : red;
+                          triangles({vertex(cx - 4, cy + 3 * up, tone.r, tone.g, tone.b, o), vertex(cx, cy - 3 * up, tone.r, tone.g, tone.b, o),
+                                     vertex(cx + 4, cy + 3 * up, tone.r, tone.g, tone.b, o)});
+                          text(tiny, x + 159, ry + 12.5f, white, std::to_string(std::abs(c.moved)));
+                      } else {
+                          text(tiny, x + 160, ry + 12.5f, grey, "-", kCentered);
+                      }
+                      text(tiny, x + 199, ry + 12.5f, c.me ? amber : c.gap > 0 ? yellow : white, c.me ? std::string("-") : fmt("%+.1f", c.gap), kCentered);
+                      text(tiny, x + w - 5, ry + 12.5f, c.me ? amber : white, time(c.last_ms), kEndsAtPen);
+                  }
+              }
+
+              // Times (top right): the lap, the last and best, the sum of the best sectors, the sectors.
+              {
+                  const float x = right - 207, y = head;
+                  box(x, y, 207, 57, dark);
+                  const bool all = ir_sector[0] > 0 && ir_sector[1] > 0 && ir_sector[2] > 0;
+                  text(tiny, x + 7, y + 13, grey, "Current:");
+                  text(small, x + 52, y + 13, white, time(s.lap_ms));
+                  text(tiny, x + 111, y + 13, grey, "Best:");
+                  text(small, x + 202, y + 13, white, time(s.best_ms), kEndsAtPen);
+                  text(tiny, x + 7, y + 29, grey, "Last:");
+                  text(small, x + 52, y + 29, white, time(s.last_ms));
+                  text(tiny, x + 111, y + 29, grey, "Optimal:");
+                  text(small, x + 202, y + 29, violet, time(all ? ir_sector[0] + ir_sector[1] + ir_sector[2] : -1), kEndsAtPen);
+                  for (int i = 0; i < 3; ++i) {
+                      const float sx = x + 2 + 68.0f * float(i);
+                      box(sx, y + 35, 67, 21, Col{34, 34, 38, 0.95f});
+                      const long long ms = s.replay ? -1 : s.sector_ms[i];
+                      std::string value = "--.---";
+                      if (ms >= 60000) value = time(ms);
+                      else if (ms >= 0) value = fmt("%.3f", double(ms) / 1000.0);
+                      text(tiny, sx + 33.5f, y + 46, white, "S" + std::to_string(i + 1) + "  " + value, kCentered);
+                      box(sx + 3, y + 50, 61, 4, s.sector_mark[i] == 1 ? green : s.sector_mark[i] == 2 ? gold : lite);
+                  }
+              }
+
+              // Map (left, under the leaderboard): the road in its sectors' colors, numbered cars.
+              if (s.show_map && map_texture && s.line.size() > 2 && s.line.size() == s.line_sector.size()) {
+                  const float size = 126, x = left + 30, y = head + 165;
+                  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                  std::vector<std::pair<float, float>> p(s.line.size());
+                  for (size_t i = 0; i < s.line.size(); ++i) {
+                      map.map(s.line[i].x, s.line[i].z, p[i].first, p[i].second);
+                      x0 = std::min(x0, p[i].first), x1 = std::max(x1, p[i].first);
+                      y0 = std::min(y0, p[i].second), y1 = std::max(y1, p[i].second);
+                  }
+                  const float k = (size - 10) / std::max(1.0f, std::max(x1 - x0, y1 - y0));
+                  const float ox = x + size / 2 - (x0 + x1) / 2 * k, oy = y + size / 2 - (y0 + y1) / 2 * k;
+                  for (auto& q : p) q = {ox + q.first * k, oy + q.second * k};
+                  std::vector<size_t> keep{0}; // points at least 1.5 units apart
+                  for (size_t i = 1; i < p.size(); ++i)
+                      if (std::hypot(p[i].first - p[keep.back()].first, p[i].second - p[keep.back()].second) >= 1.5f) keep.push_back(i);
+                  if (s.line_sector[0] >= 0) keep.push_back(0); // a lap course: closed
+                  std::vector<SDL_Vertex> v;
+                  auto seg = [&](std::pair<float, float> a, std::pair<float, float> e, float wide, Col c) {
+                      const float dx = e.first - a.first, dy = e.second - a.second, len = std::max(0.001f, std::hypot(dx, dy));
+                      const float nx = -dy / len * wide / 2, ny = dx / len * wide / 2;
+                      const SDL_Vertex q0 = vertex(a.first + nx, a.second + ny, c.r, c.g, c.b, c.a * o), q1 = vertex(e.first + nx, e.second + ny, c.r, c.g, c.b, c.a * o),
+                                       q2 = vertex(e.first - nx, e.second - ny, c.r, c.g, c.b, c.a * o), q3 = vertex(a.first - nx, a.second - ny, c.r, c.g, c.b, c.a * o);
+                      v.insert(v.end(), {q0, q1, q2, q0, q2, q3});
+                      for (int i = 0; i < 8; ++i) { // a round joint
+                          const float u = kPi / 4 * float(i), w = kPi / 4 * float(i + 1), r0 = wide / 2;
+                          v.insert(v.end(), {vertex(e.first, e.second, c.r, c.g, c.b, c.a * o), vertex(e.first + r0 * std::cos(u), e.second + r0 * std::sin(u), c.r, c.g, c.b, c.a * o),
+                                             vertex(e.first + r0 * std::cos(w), e.second + r0 * std::sin(w), c.r, c.g, c.b, c.a * o)});
+                      }
+                  };
+                  for (size_t i = 1; i < keep.size(); ++i) seg(p[keep[i - 1]], p[keep[i]], 6.4f, ink);
+                  const Col tones[3] = {Col{255, 70, 70, 1}, Col{60, 170, 255, 1}, Col{180, 90, 255, 1}};
+                  for (size_t i = 1; i < keep.size(); ++i) {
+                      const int sec = s.line_sector[keep[i]];
+                      const bool flagged = sec >= 0 && (s.yellow_sectors & (1 << sec));
+                      const Col c = flagged ? gold : sec >= 0 ? tones[sec] : pure;
+                      seg(p[keep[i - 1]], p[keep[i]], sec == s.my_sector || flagged ? 4.4f : 2.6f, c);
+                  }
+                  triangles(v);
+                  for (int pass = 0; pass < 2; ++pass) // the shown car over the others
+                      for (const HudState::Pin& pin : s.pins) {
+                          if (pin.me != (pass == 1)) continue;
+                          float mx, my;
+                          map.map(pin.x, pin.z, mx, my);
+                          const float px = ox + mx * k, py = oy + my * k;
+                          if (pin.place <= 0) { dot(px, py, 3.2f, pure); continue; }
+                          dot(px, py, 7.4f, ink);
+                          dot(px, py, 6.2f, pin.me ? mine : pin.place == 1 ? Col{240, 70, 230, 1} : lime);
+                          std::snprintf(b, sizeof b, "%d", pin.place);
+                          text(tiny, px, py + 3.5f, black, b, kCentered);
+                      }
+              }
+
+              // The bottom cluster (pedals, wheel, gearbox, fuel) at 80%.
+              zk = 0.8f;
+              const float rev = std::clamp(s.rpm / std::max(1.0f, s.red_line), 0.0f, 1.0f);
+              const bool shift = rev >= 0.96f && std::fmod(s.run_time * 5, 1.0) < 0.5;
+              {
+                  const float cx = 320, cy = bottom - 46;
+                  const FontSpec little = font("hn_20R", 40, 1), mid = font("hn_20R", 76, 1), big = font("hn_20R", 132, 1);
+                  box(cx, cy - 30, 168, 40, shift ? Col{255, 31, 31, 0.8f} : bg);
+                  dot(cx, cy, 32, shift ? Col{255, 31, 31, 0.85f} : dark);
+                  const float a0 = kPi * 1.06f, span = kPi * 1.88f; // open at the bottom
+                  arc(cx, cy, 25, 29, a0, a0 + span, lite);
+                  arc(cx, cy, 25, 29, a0, a0 + span * rev, rev >= 0.96f ? red : rev >= 0.85f ? gold : lime);
+                  text(big, cx, cy + 5, white, s.gear < 0 ? "R" : s.gear == 0 ? "N" : std::to_string(s.gear), kCentered);
+                  const float lit = std::clamp((rev - 0.7f) / 0.27f, 0.0f, 1.0f) * 12;
+                  for (int i = 0; i < 12; ++i)
+                      dot(cx + 45 + 10.0f * float(i), cy - 22, 3.2f, float(i) < lit ? (i < 6 ? lime : i < 9 ? gold : red) : lite);
+                  text(mid, cx + 68, cy + 4, white, fmt("%.0f", std::fabs(s.speed) * (mph ? 2.23694f : 3.6f)), kCentered);
+                  text(little, cx + 68, cy - 11, grey, mph ? "MPH" : "KMH", kCentered);
+                  text(mid, cx + 128, cy + 4, white, fmt("%.0f", s.rpm), kCentered);
+                  text(little, cx + 128, cy - 11, grey, "RPM", kCentered);
+                  if (s.fuel_on) {
+                      const float avg = ir_laps ? ir_used / float(ir_laps) : 0.0f;
+                      const bool low = s.fuel < 0.1f;
+                      box(cx + 26, cy + 14, 150, 18, low ? Col{237, 58, 39, 0.9f} : dark);
+                      text(little, cx + 36, cy + 27, white, "FUEL " + fmt("%.0f%%", s.fuel * 100));
+                      text(little, cx + 170, cy + 27, white, "EST. LAP " + (avg > 0 ? fmt("%.1f", s.fuel / avg) : std::string("-")), kEndsAtPen);
+                  }
+              }
+              // Pedals (left of the gearbox): telemetry graph, brake and throttle bars, steering.
+              {
+                  ir_trace.push_back({s.throttle, s.brake});
+                  if (ir_trace.size() > 90) ir_trace.erase(ir_trace.begin());
+                  const float x = 120, y = bottom - 66;
+                  box(x, y, 100, 52, bg);
+                  for (int i = 1; i < 4; ++i) box(x + 3, y + 13.0f * float(i), 94, 0.7f, lite);
+                  auto join = [&](float px, float v0, float v1, Col c) {
+                      const float y0 = y + 48 - 44 * v0, y1 = y + 48 - 44 * v1;
+                      box(px, std::min(y0, y1), 1.6f, std::fabs(y1 - y0) + 1.6f, c);
+                  };
+                  for (size_t i = 1; i < ir_trace.size(); ++i) {
+                      const float px = x + 4 + float(i);
+                      join(px, ir_trace[i - 1].first, ir_trace[i].first, green);
+                      join(px, ir_trace[i - 1].second, ir_trace[i].second, red);
+                  }
+                  box(x + 102, y, 24, 52, dark);
+                  box(x + 105, y + 4, 8, 44, lite);
+                  box(x + 115, y + 4, 8, 44, lite);
+                  const float brake = std::clamp(s.brake, 0.0f, 1.0f), gas = std::clamp(s.throttle, 0.0f, 1.0f);
+                  box(x + 105, y + 48 - 44 * brake, 8, 44 * brake, red);
+                  box(x + 115, y + 48 - 44 * gas, 8, 44 * gas, green);
+                  const float a = std::clamp(s.steering.value_or(0.0f), -1.0f, 1.0f) * 1.5708f;
+                  const float wx = x + 148, wy = y + 26;
+                  dot(wx, wy, 21, bg);
+                  arc(wx, wy, 14, 18, 0, 2 * kPi, pure);
+                  arc(wx, wy, 13.5f, 18.5f, a - 0.16f, a + 0.16f, gold);
+                  arc(wx, wy, 0, 14, a + 1.45f, a + 1.7f, pure);
+                  arc(wx, wy, 0, 14, a - 1.7f, a - 1.45f, pure);
+                  arc(wx, wy, 0, 14, a + kPi - 0.14f, a + kPi + 0.14f, pure);
+              }
+              zk = 1;
+
+              // Tyres (small, just left of the pedals), in the game's wear colours.
+              if (s.tires_on) {
+                  const float x = 320 - 212, y = bottom - 68;
+                  box(x, y, 44, 58, dark);
+                  text(tiny, x + 22, y + 11, white, "TYRES", kCentered);
+                  for (int w = 0; w < 4; ++w) { // front left, front right, rear left, rear right
+                      const u32 c = s.tire_rgb[w];
+                      const Col col{u8(c & 0xFF), u8(c >> 8 & 0xFF), u8(c >> 16 & 0xFF), 1};
+                      const float tx = x + (w % 2 ? 26.0f : 9.0f), ty = y + (w < 2 ? 15.0f : 36.0f);
+                      box(tx + 1, ty, 7, 18, col);
+                      box(tx, ty + 1, 9, 16, col);
+                  }
+              }
+              if (s.refuel && s.refuel_tank > 0) { // the pit's fuel going in
+                  box(256, head + 200, 128, 16, dark);
+                  box(258, head + 202, 124 * std::clamp(s.refuel_fuel / s.refuel_tank, 0.0f, 1.0f), 12, orange);
+                  text(tiny, 320, head + 212, white, fmt("FUEL %.0f L", s.refuel_fuel), kCentered);
+              }
+              // B-spec's commands (under the top buttons): the five paces, overtake, pit, and what is asked.
+              if (s.bs_panel) {
+                  const float x = 320 - 108, y = head + 46;
+                  box(x, y, 216, 46, dark);
+                  for (int k = 0; k < 7; ++k) {
+                      const bool lit = k < 5 ? k + 1 == s.pace : k == 5 ? s.overtake : s.pit_command;
+                      const float kx = x + 4 + 30.0f * float(k);
+                      box(kx, y + 4, 28, 22, lit ? (k < 5 ? mine : k == 5 ? orange : red) : lite);
+                      const std::string key = k < 5 ? std::to_string(k + 1) : k == 5 ? std::string("OVT") : std::string("PIT");
+                      text(k < 5 ? small : tiny, kx + 14, y + 19, lit ? black : white, key, kCentered);
+                  }
+                  const std::string asked = s.pit_command ? std::string("PIT IN") : s.overtake ? std::string("OVERTAKE") : "PACE " + std::to_string(s.pace);
+                  text(small, 320, y + 40, white, asked, kCentered);
+              }
+
+              // Radar (top middle, under the buttons): always shown, clearer as a car comes near; the shown car's nose up.
+              {
+                  const float cx = 320, cy = head + 147, R = 40, m = R / 12.0f;
+                  float closeness = 0; // 0 alone .. 1 a car within 5 m
+                  for (const HudState::Blip& c : s.radar)
+                      closeness = std::max(closeness, std::clamp((11.0f - std::sqrt(c.x * c.x + c.z * c.z)) / 6.0f, 0.0f, 1.0f));
+                  const float a = 0.3f + 0.7f * closeness;
+                  dot(cx, cy, R, Col{0, 0, 0, 0.22f * a});
+                  for (const float side_of : {-1.0f, 1.0f}) // an orange glow toward a car alongside
+                      for (const HudState::Blip& c : s.radar)
+                          if (c.x * side_of > 1.0f && std::fabs(c.x) < 6.0f && std::fabs(c.z) < 5.0f) {
+                              const float way = side_of * kPi / 2;
+                              std::vector<SDL_Vertex> v;
+                              for (int i = 0; i < 16; ++i) {
+                                  const float p = way - 0.9f + 1.8f * float(i) / 16, q = way - 0.9f + 1.8f * float(i + 1) / 16;
+                                  v.insert(v.end(), {vertex(cx, cy, 255, 110, 20, 0.70f * o),
+                                                     vertex(cx + R * std::sin(p), cy - R * std::cos(p), 255, 110, 20, 0.12f * o),
+                                                     vertex(cx + R * std::sin(q), cy - R * std::cos(q), 255, 110, 20, 0.12f * o)});
+                              }
+                              triangles(v);
+                              break;
+                          }
+                  const Col line{255, 255, 255, 0.22f * a};
+                  arc(cx, cy, R - 0.8f, R, 0, 2 * kPi, line);
+                  arc(cx, cy, R * 0.55f - 0.7f, R * 0.55f, 0, 2 * kPi, line);
+                  box(cx - R, cy - 0.4f, 2 * R, 0.8f, line);
+                  box(cx - 0.4f, cy - R, 0.8f, 2 * R, line);
+                  box(cx - 2.6f, cy - 6, 5.2f, 12, Col{255, 255, 255, 0.9f * a}); // the shown car
+                  for (const HudState::Blip& c : s.radar)
+                      if (c.x * c.x + c.z * c.z < 11.0f * 11.0f) box(cx + c.x * m - 2.6f, cy - c.z * m - 6, 5.2f, 12, Col{210, 210, 215, 0.75f * a});
+              }
+          }
+
+          '''
+          t = open(c).read()
+          i = t.index('void RaceHud::Impl::draw_ir(const HudState& s) {')
+          j = t.index('// The course map with the cars on it', i)
+          open(c, 'w').write(t[:i] + NEW + t[j:])
+          LAYOUT
+      - name: Mode B-spec (director) pakai HUD baru
+        run: |
+          python3 <<'BSPEC'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sub(h, 'bool pit_command = false;', 'bool pit_command = false;\n    bool bs_panel = false; // the commands\' panel is up')
+
+          # The game's own commands' panel (top middle) is not drawn: ours takes its place.
+          sub(r, '                hud_->draw(ui, hud_state_);\n', '                hud_state_.bs_panel = panel_ && !results_shown();\n                hud_->draw(ui, hud_state_);\n')
+          sub(r, 'if (panel_ && hud_ && !results_shown()) hud_->draw_movie(*monitor_movie_, *panel_);\n', '\n')
+
+          # B-spec draws the new display; of the game's own, only the help strip stays.
+          spot = '    if (mod) {\n        impl_->draw_mod(s);\n'
+          sub(c, spot, '''    if (s.bspec && !s.replay) {
+                  edge.reset();
+                  impl_->draw_words(s);
+                  impl_->draw_ir(s);
+                  edge.emplace(1);
+                  impl_->draw_bspec(s, s.tooltip.empty() ? word("Tool Tip1") : s.tooltip);
+                  return;
+              }
+          ''' + spot)
+          sub(c, '    // The tire diagram and the fuel bar at the bottom left', '    if (false) { // (the new display has its own)\n    // The tire diagram and the fuel bar at the bottom left')
+          sub(c, '    // The help strip (member 0x2DA0', '    }\n    // The help strip (member 0x2DA0')
+          BSPEC
+      - name: Suara perintah B-spec
+        run: |
+          python3 <<'SUARA'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          r = 'src/gt4r/app/screen_race.cpp'
+          mark = '        h.help = bspec_help_;\n'
+          sub(r, mark, mark + '''        {
+                      static int pace = 0; // 0: not in B-spec yet
+                      static bool overtake = false, pit = false;
+                      if (!h.bspec) pace = 0, pit = false;
+                      else {
+                          static const char* const kPace[5] = {"Pace one. Take it easy.", "Pace two.", "Pace three.", "Pace four. Push a bit more.",
+                                                               "Pace five. Full attack."};
+                          const int now = std::clamp(h.pace, 1, 5);
+                          if (pace != 0 && now != pace) spotter_say(kPace[now - 1]);
+                          else if (pace != 0 && h.overtake != overtake) spotter_say(h.overtake ? "Overtake mode on. Go get him." : "Overtake mode off.");
+                          if (target == 0) {
+                              if (pace != 0 && h.pit_command && !pit) spotter_say("Box, box. Pit this lap.");
+                              pit = h.pit_command;
+                          }
+                          pace = now, overtake = h.overtake;
+                      }
+                  }
+          ''')
+          SUARA
+      - name: Layar Results gaya baru
+        run: |
+          python3 <<'HASIL'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sub(h, '    void draw_strip(const std::string& words);', '''    struct ResultLine {
+                  std::string name, time, best;
+                  int place = 0, moved = 0;
+                  bool me = false, fastest = false;
+              };
+              void draw_result_table(const std::vector<ResultLine>& rows, int laps);
+              void draw_strip(const std::string& words);''')
+
+          mark = 'void RaceHud::draw_strip(const std::string& words) {'
+          sub(c, mark, '''void RaceHud::draw_result_table(const std::vector<ResultLine>& rows, int laps) {
+              Impl& m = *impl_;
+              const auto tiny = m.font("hn_20R", 50, 1), small = m.font("hn_20R", 66, 1), mid = m.font("hn_20R", 95, 1);
+              constexpr u32 white = 0x80C8C8C8u, grey = 0x80909090u, black = 0x80101010u, amber = 0x8020B8FFu, violet = 0x80FF78C8u;
+              auto box = [&](float x, float y, float w, float h, u8 red, u8 green, u8 blue, float a) { m.quad(x, y, w, h, red, green, blue, a); };
+              auto text = [&](const Impl::FontSpec& f, float x, float y, u32 color, const std::string& words, int flags = 0) { m.draw_text(f, x, y, flags, color, 1.0f, words); };
+              const float x0 = 50, x1 = 590, top = 56;
+
+              box(x0, top, x1 - x0, 26, 0, 0, 0, 0.85f);
+              text(mid, x0 + 10, top + 19, white, "RACE RESULTS");
+              if (laps > 0) text(small, x0 + 170, top + 18, grey, std::to_string(laps) + (laps == 1 ? " lap" : " laps"));
+              for (int i = 0; i < 12; ++i) // the chequered flag
+                  for (int j = 0; j < 4; ++j) {
+                      const u8 v = (i + j) % 2 ? 12 : 245;
+                      box(x1 - 78 + 6.5f * float(i), top + 6.5f * float(j), 6.5f, 6.5f, v, v, v, 1);
+                  }
+              box(x0, top + 27, x1 - x0, 16, 30, 30, 34, 0.92f);
+              text(tiny, x0 + 18, top + 38, grey, "Pos", kCentered);
+              text(tiny, x0 + 104, top + 38, grey, "Car");
+              text(tiny, x0 + 350, top + 38, grey, "+/-", kCentered);
+              text(tiny, x0 + 425, top + 38, grey, "Best lap", kCentered);
+              text(tiny, x1 - 10, top + 38, grey, "Time / Gap", kEndsAtPen);
+
+              float y = top + 45;
+              for (size_t i = 0; i < rows.size(); ++i) {
+                  const ResultLine& c = rows[i];
+                  const u32 tone = c.me ? amber : white;
+                  if (c.me) box(x0, y, x1 - x0, 30, 80, 72, 46, 0.93f);
+                  else if (i % 2) box(x0, y, x1 - x0, 30, 0, 0, 0, 0.84f);
+                  else box(x0, y, x1 - x0, 30, 26, 26, 30, 0.9f);
+                  if (c.me) box(x0 + 8, y + 6, 20, 18, 255, 200, 40, 1);
+                  else box(x0 + 8, y + 6, 20, 18, 245, 245, 245, 1);
+                  text(small, x0 + 18, y + 20, black, std::to_string(c.place), kCentered);
+                  std::string name = c.name;
+                  if (name.size() > 34) {
+                      size_t n = 34;
+                      while (n > 0 && (name[n] & 0xC0) == 0x80) --n;
+                      name.resize(n);
+                  }
+                  text(small, x0 + 104, y + 20, tone, name);
+                  if (c.fastest) {
+                      box(x0 + 314, y + 8, 18, 14, 170, 60, 255, 1);
+                      text(tiny, x0 + 323, y + 19, white, "FL", kCentered);
+                  }
+                  if (c.moved != 0) {
+                      const float cx = x0 + 344, cy = y + 15, up = c.moved > 0 ? 1.0f : -1.0f;
+                      const u8 red = c.moved > 0 ? 30 : 245, green = c.moved > 0 ? 220 : 70, blue = c.moved > 0 ? 100 : 70;
+                      m.triangles({Impl::vertex(cx - 5, cy + 3 * up, red, green, blue, 1), Impl::vertex(cx, cy - 4 * up, red, green, blue, 1),
+                                   Impl::vertex(cx + 5, cy + 3 * up, red, green, blue, 1)});
+                      text(small, x0 + 353, y + 20, white, std::to_string(c.moved > 0 ? c.moved : -c.moved));
+                  } else {
+                      text(small, x0 + 350, y + 20, grey, "-", kCentered);
+                  }
+                  text(small, x0 + 425, y + 20, c.fastest ? violet : tone, c.best, kCentered);
+                  text(small, x1 - 10, y + 20, tone, c.time, kEndsAtPen);
+                  y += 31;
+              }
+
+              box(x0, y + 1, x1 - x0, 20, 0, 0, 0, 0.85f);
+              for (const ResultLine& c : rows)
+                  if (c.fastest) {
+                      text(tiny, x0 + 10, y + 15, grey, "Fastest lap:");
+                      text(tiny, x0 + 80, y + 15, violet, c.name + "   " + c.best);
+                      break;
+                  }
+              for (const ResultLine& c : rows)
+                  if (c.me) {
+                      text(tiny, x1 - 10, y + 15, amber, "Started P" + std::to_string(c.place + c.moved) + "   Finished P" + std::to_string(c.place), kEndsAtPen);
+                      break;
+                  }
+          }
+
+          ''' + mark)
+
+          # The game's results page runs on unseen (its buttons and sounds work); ours is drawn from 3 s after the finish.
+          # License tests and a championship's points pages stay the game's.
+          old = '''            if (result_ && hud_) {
+                          // The rows' car icons'''
+          sub(r, old, '''            const int since = result_ && !is_license(sequence_) ? race_->flow().steps_since_player_finish() : 0;
+                      const bool own_table = result_ && hud_ && !is_license(sequence_) && points_phase_ == 0 && !race_->board().rows().empty() &&
+                                             (since < 0 || since >= 3 * race_->steps_a_second());
+                      if (own_table) {
+                          const auto& rows = race_->board().rows();
+                          const int mine = race_->board().player_row();
+                          auto best_of = [&](int car) { return car >= 0 ? race_->flow().car(size_t(car)).best_lap_ms : -1; };
+                          s64 fastest = -1;
+                          for (const auto& row : rows)
+                              if (const s64 b = best_of(row.car); b > 0 && (fastest < 0 || b < fastest)) fastest = b;
+                          std::vector<RaceHud::ResultLine> lines;
+                          std::vector<RaceWorld::Icon> icons;
+                          for (size_t i = 0; i < rows.size(); ++i) {
+                              // (a big field: the first ten, and the player's row)
+                              if (rows.size() > 11 && i >= 10 && int(i) != mine) continue;
+                              const int car = rows[i].car;
+                              RaceHud::ResultLine line;
+                              line.place = int(i) + 1;
+                              line.me = int(i) == mine;
+                              line.time = rows[i].time;
+                              const s64 b = best_of(car);
+                              line.best = b > 0 ? race::format_lap_time(b) : std::string("-");
+                              line.fastest = b > 0 && b == fastest;
+                              if (car >= 0) {
+                                  line.name = race_->car_short_name(size_t(car));
+                                  line.moved = race_->grid_place(size_t(car)) + 1 - line.place;
+                                  icons.push_back({size_t(car), 118.0f, 116.0f + 31.0f * float(lines.size()), 1.0f});
+                              }
+                              lines.push_back(std::move(line));
+                          }
+                          hud_->draw_result_table(lines, race_->laps());
+                          race_->draw_icons(ui, RaceHud::canvas(), icons);
+                          result_rows_up_ = true;
+                      } else if (result_ && hud_) {
+                          // The rows' car icons''')
+          HASIL
+      - name: Lap formasi 2 baris (tombol di Options)
+        run: |
+          python3 <<'FORMASI'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh = 'src/gt4r/app/race_world.h'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          h, c = 'src/gt4r/app/race_hud.h', 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The switch: Options, "Formation lap" (config.ini [video] formation_lap, off to begin with).
+          after(vh, '    std::string race_display_mod; // (Mod: the HUD, race::ModHud::id; else empty)\n', '    bool formation_lap = false; // ours\n')
+          after(vc, '    v.show_fps = flag(c, "show_fps", v.show_fps);\n', '    v.formation_lap = flag(c, "formation_lap", v.formation_lap);\n')
+          after(vc, '    on_off("show_fps", show_fps, was.show_fps);\n', '    on_off("formation_lap", formation_lap, was.formation_lap);\n')
+          before(opt, '        rows_.choice("Frame rate counter"', '        rows_.choice("Formation lap", {"Off", "On"}, v.formation_lap, [set](size_t i) { set([&](auto& n) { n.formation_lap = i == 1; }); });\n')
+
+          # The computer drivers: one lap in two columns before the race is on.
+          after(dh, '    bool standing_start = true;', ' bool formation = false; //')
+          before(dh, '    bool hold_rolling(size_t car);', '    bool forming() const { return forming_; }\n')
+          after(dh, '    u8 limit_player_ = 0, limit_computer_ = 0;', '''
+              bool forming_ = false, formation_armed_ = false;
+              std::vector<float> form_s_, form_at_; // each car's distance along the lap; from the line, unwrapped
+              std::vector<size_t> form_order_;      // the cars by their places in the formation
+              std::vector<int> form_slot_;          // each car's place in it
+              float form_side_ = -1.5f;             // the first column's metres from the line, + right
+              void formation_step();
+              void formation_drive(Driver& d, race::CarInput& in);''')
+
+          before(dc, 'void Field::step(Session& session, std::span<race::CarInput> inputs, int keep, u32 count) {', '''// Arranged during the start's countdown; on until the first car has done a lap and is back at the line.
+          void Field::formation_step() {
+              const size_t n = drivers_.size();
+              const float lap = lines_.lap();
+              if (!pace_.formation || n < 2 || !(lap > 0)) return;
+              if (!formation_armed_) {
+                  formation_armed_ = forming_ = true;
+                  form_s_.resize(n), form_at_.resize(n), form_order_.resize(n), form_slot_.resize(n);
+                  for (size_t i = 0; i < n; ++i) {
+                      const float s = course_s(i).host();
+                      form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s, form_order_[i] = i;
+                  }
+                  std::stable_sort(form_order_.begin(), form_order_.end(), [&](size_t a, size_t b) { return form_at_[a] > form_at_[b]; });
+                  for (size_t k = 0; k < n; ++k) form_slot_[form_order_[k]] = int(k);
+                  // The first two keep the sides they stand on.
+                  const ex::Car &a = session_->record(form_order_[0]), &b = session_->record(form_order_[1]);
+                  const float across = (a.pos.x.host() - b.pos.x.host()) * b.lat.x.host() + (a.pos.y.host() - b.pos.y.host()) * b.lat.y.host();
+                  form_side_ = across > 0 ? 1.5f : -1.5f;
+                  if (hold_count_ > 0) return;
+              }
+              if (!forming_) return;
+              float front = -lap;
+              for (size_t i = 0; i < n; ++i) {
+                  const float s = course_s(i).host();
+                  float moved = s - form_s_[i];
+                  if (moved < -lap * 0.5f) moved += lap;
+                  else if (moved > lap * 0.5f) moved -= lap;
+                  form_s_[i] = s, form_at_[i] += moved;
+                  front = std::max(front, form_at_[i]);
+              }
+              if (front >= lap) forming_ = false;
+          }
+
+          // Each car's pedals to hold its place: rows 9.5 m apart, the second column half a car behind the first; the
+          // first car at 70 km/h so the others (at most 80) can close up.
+          void Field::formation_drive(Driver& d, race::CarInput& in) {
+              const size_t i = d.car;
+              if (i >= form_slot_.size()) return;
+              if (d.state != 0) { // (getting out of trouble: its driver's way, gently)
+                  in.throttle = std::min(in.throttle, 0.4f);
+                  return;
+              }
+              const int slot = form_slot_[i];
+              const float speed = session_->record(i).speed.host();
+              float want = 70 / 3.6f;
+              if (slot > 0) {
+                  const size_t first = form_order_[0];
+                  const float err = form_at_[first] - (float(slot / 2) * 9.5f + float(slot % 2) * 2.25f) - form_at_[i];
+                  want = std::clamp(session_->record(first).speed.host() + 0.5f * err, 0.0f, 80 / 3.6f);
+              }
+              if (slot >= 2) { // (never into the car ahead in its column)
+                  const size_t ahead = form_order_[size_t(slot - 2)];
+                  if (form_at_[ahead] - form_at_[i] - 4.5f < 2.5f) want = std::min(want, std::max(0.0f, session_->record(ahead).speed.host() - 1.0f));
+              }
+              want = std::min(want, std::max(std::min(d.v_cur.host(), d.v_next.host()), 8.0f)); // (the corners' speeds)
+              const float dv = want - speed;
+              float throttle = std::clamp(0.22f + 0.22f * dv, 0.0f, 0.7f);
+              float brake = dv < -1.0f ? std::clamp((-dv - 1.0f) * 0.15f, 0.0f, 0.8f) : 0.0f;
+              if (want < 0.5f) brake = std::max(brake, 0.4f);
+              if (brake > 0) throttle = 0;
+              in.throttle = throttle, in.brake = brake, in.reverse = false;
+              d.applied_throttle = throttle;
+          }
+
+          ''')
+          after(dc, '    hold_count_ = count;\n', '    formation_step();\n')
+          after(dc, '// (F +0x466: the B-spec car 1)\n    in.shift_lock = u8(d.shift_lock);\n', '    if (forming_ && hold_count_ == 0) formation_drive(d, in);\n')
+          # (the player's car is driven too while it lasts)
+          sub(dc, 'return (d.control == 0 && d.kind == 0) || int(d.car) == keep;', 'return !forming_ && ((d.control == 0 && d.kind == 0) || int(d.car) == keep);')
+          sub(dc, 'if (d.control == 0 && (d.kind == 0 || c.hold != 0)) return;', 'if (!forming_ && d.control == 0 && (d.kind == 0 || c.hold != 0)) return;')
+          sub(dc, 'if ((d.control == 1 || d.control == 2 || d.kind != 0) && slew) steer_to(d, tgt);', 'if ((forming_ || d.control == 1 || d.control == 2 || d.kind != 0) && slew) steer_to(d, tgt);')
+          after(dc, '    if (d.line < 0) return;\n', '''    if (forming_ && d.state == 0 && d.line != CourseLines::kMain) request_line(d, CourseLines::kMain, true);
+          ''')
+          before(dc, '    d.aim_x = c.pos.x + ax, d.aim_y = c.pos.y + ay;\n', '''    if (forming_ && d.state == 0 && d.car < form_slot_.size()) { // its column, in place of the racing offset
+                  if (t.offset_flags) ax = ax - d.offset * c.lat.x, ay = ay - d.offset * c.lat.y;
+                  d.offset = F(form_slot_[d.car] % 2 ? -form_side_ : form_side_);
+                  ax = ax + d.offset * c.lat.x;
+                  ay = ay + d.offset * c.lat.y;
+              }
+          ''')
+          sub(dc, 'if (!band_.on || n == 0) return;', 'if (!band_.on || n == 0 || forming_) return;')
+          sub(dc, 'if (5000 + 100 * rank < s32(clock_ / 3) && !pace_.strip) traffic(d);', 'if (!forming_ && 5000 + 100 * rank < s32(clock_ / 3) && !pace_.strip) traffic(d);')
+          after(wh, '    bool computer_drivers() const { return field_ != nullptr; }\n', '    bool forming() const { return field_ && field_->forming(); }\n')
+
+          # The laps: one more for the formation, not counted on the display and without a lap time.
+          after(fh, '    bool player_clock = false;\n', '    bool formation = false; // the first lap is the formation lap\n')
+          sub(fc, 'const int lap = std::max(1, r.laps_done + 1);\n    return setup_.laps > 0 ? std::min(lap, setup_.laps) : lap;',
+              'const int lap = std::max(1, r.laps_done + (setup_.formation ? 0 : 1));\n    return setup_.laps > 0 ? std::min(lap, setup_.laps - (setup_.formation ? 1 : 0)) : lap;')
+          after(fc, '    r.laps_done += 1;\n    r.line_ms = t;\n', '    if (setup_.formation && old == 1) {\n        r.base_ms = t;\n        return;\n    }\n')
+
+          # The race: ordinary offline races alone.
+          after(r, '    int start_kind = 0;        // a rolling start\'s kind (3 a free run\'s; 0 by its distance)\n', '    bool formation = false;    // ours: a formation lap first\n')
+          after(r, '        ws.pace.random_spread = setup.conductor == race::Conductor::Other;\n', '''        setup_.formation = app.video().formation_lap && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&
+                             !setup.world_record && setup.skip == 0 && setup.cars > 1 && setup.laps > 0 &&
+                             setup.start != race::StartType::None && !(app.db() && app.db()->prologue()) &&
+                             setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&
+                             setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&
+                             setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest";
+                  if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;
+                  ws.pace.formation = setup_.formation;
+          ''')
+          sub(r, '            if (setup.start == race::StartType::Rolling) {\n', '            if (!setup_.formation && setup.start == race::StartType::Rolling) {\n')
+          sub(r, '        fs.laps = setup_.laps;\n', '        fs.formation = setup_.formation;\n        fs.laps = setup_.laps + (setup_.formation ? 1 : 0);\n')
+          # CAM works at once (no opening TV cameras).
+          after(r, '    bool opening_tv() const {\n', '        if (setup_.formation) return false;\n')
+          sub(r, 'auto_drive = auto_drive || flow_.player_finished() || handing_over();', 'auto_drive = auto_drive || flow_.player_finished() || handing_over() || world_->forming();')
+
+          # The display and the engineer.
+          after(h, 'bool bs_panel = false;', ' bool formation = false; //')
+          sub(c, 'box(x + 144, y, 123, 19, s.yellow ? gold : final_lap ? pure : green);', 'box(x + 144, y, 123, 19, s.formation || s.yellow ? gold : final_lap ? pure : green);')
+          sub(c, '} else if (s.yellow) {\n            std::string flag = "YELLOW FLAG";', '} else if (s.formation) {\n            text(small, x + 205.5f, y + 13, black, "FORMATION", kCentered);\n        } else if (s.yellow) {\n            std::string flag = "YELLOW FLAG";')
+          sub(r, 'const bool voice = !replaying_ && !watched_ && !menu_scene_ && target == 0 && !engineer_finished;',
+              'const bool voice = !replaying_ && !watched_ && !menu_scene_ && target == 0 && !engineer_finished && !world_->forming();')
+          sub(r, 'if (!replaying_ && !watched_ && !menu_scene_ && target == 0 && target < cars.size()) {',
+              'if (!replaying_ && !watched_ && !menu_scene_ && target == 0 && target < cars.size() && !world_->forming()) {')
+          after(r, '        h.help = bspec_help_;\n', '''        h.formation = !replaying_ && !menu_scene_ && world_->forming();
+                  {
+                      static bool was = false;
+                      if (h.formation && !was) spotter_say("+Formation lap. Hold your position.");
+                      else if (!h.formation && was && !replaying_) spotter_say("+Green, green, green!");
+                      was = h.formation;
+                  }
+          ''')
+          FORMASI
+      - name: Kunci tanda tangan tetap (biar APK bisa di-update)
+        run: |
+          mkdir -p "$HOME/.android"
+          base64 -d > "$HOME/.android/debug.keystore" <<'KUNCI'
+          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
+          KUNCI
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+      - name: NDK, CMake, SDL
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
+          android/fetch-sdl.sh
+      - name: Build APK
+        working-directory: android
+        run: |
+          export ANDROID_USER_HOME="$HOME/.android"
+          export GT4R_VERSION_SUFFIX="-hud.${{ github.run_number }}"
+          ./gradlew --no-daemon assembleDebug -Pabis=arm64-v8a
+      - name: Cek tanda tangan APK
+        run: |
+          tool="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$tool" verify --print-certs android/app/build/outputs/apk/debug/*.apk | tee cert.txt
+          grep -qi c22d35303c7e3c94dbb741b0e70fe88eefb32e1c725219f0a8f89a46511a4f2c cert.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gt4r-hud-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+# SELESAI
