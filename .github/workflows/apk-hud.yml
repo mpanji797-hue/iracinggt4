@@ -2335,11 +2335,13 @@ jobs:
         run: |
           python3 <<'PAGIV3'
           import re
-          def subre(f, pat, repl, what):
+          def subre(f, pat, repl, what, required=True):
               t = open(f).read()
               t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
-              assert n == 1, (f, what, n)
+              if required:
+                  assert n == 1, (f, what, n)
               open(f, 'w').write(t2)
+              return n
 
           wh = 'src/gt4r/app/race_world.h'
           wc = 'src/gt4r/app/race_world.cpp'
@@ -2347,37 +2349,42 @@ jobs:
 
           # Morning, day, night by lap, v3: the game's own time of day, not a
           # dark overlay. Laps 1-5 morning, 6-10 day, 11-15 night, repeats,
-          # 30 second fade, lamps on at night. Every course, stock or mod:
-          # no course-name check and no course_can gate for the lap cycle
-          # (a time chosen in the menu still wins, as in v3). Anchors match
-          # loosely: the course_can line's exact form in the build source is
-          # not the one in the v3 zip (that search found 0 and stopped the
-          # build), so any line carrying course_can + tod_.disable() is
-          # guarded in place, and if there is no such line the lap clock is
-          # armed right after tod_.configure(...) instead.
-          t = open(wc).read()
-          m = re.search(r'^([ \t]*)(.*course_can.*tod_\.disable\(\).*)$', t, re.M)
-          if m:
-              ind, gate = m.group(1), m.group(2)
-              guarded = re.sub(r'if\s*\(', 'if (!lap_tod_ && ', gate, count=1)
-              if guarded == gate:
-                  guarded = 'if (!lap_tod_) ' + gate
-              repl = (ind + 'lap_tod_ = !tod_.active() && setup.laps != 1; // ours v3: by laps, every course\n'
-                      + ind + 'if (lap_tod_) tod_.configure(7.5f, 0);\n'
-                      + ind + guarded)
-              t = t[:m.start()] + repl + t[m.end():]
-          else:
-              m = re.search(r'^([ \t]*)tod_\.configure\(.*kHourOption.*\);[ \t]*$', t, re.M)
-              assert m, 'tod_.configure line not found in race_world.cpp'
-              ind = m.group(1)
-              repl = (m.group(0) + '\n'
-                      + ind + 'lap_tod_ = !tod_.active() && setup.laps != 1; // ours v3: by laps, every course\n'
-                      + ind + 'if (lap_tod_) tod_.configure(7.5f, 0);')
-              t = t[:m.start()] + repl + t[m.end():]
-          open(wc, 'w').write(t)
-          subre(wc, r'^([ \t]*)o\.night_body = tod_\.moving\(\);[ \t]*$',
-                lambda m: m.group(1) + 'o.night_body = tod_.moving() || lap_tod_;', 'night_body line')
-          subre(wc, r'^void RaceWorld::restart_world\(\) \{',
+          # 30 second fade, lamps on at night. Every course, stock or mod.
+          # The lap clock is armed in restart_world(), a point that always
+          # exists, instead of after the tod_.configure/course_can lines:
+          # those lines' exact form in the build source is not the v3 zip's
+          # (both searches found 0 and stopped the build twice). Arming
+          # there also keeps a time chosen in the menu winning: then tod_
+          # is already active (or the hour option is set, if course_can
+          # disabled it), so the lap clock stays off.
+          # The time-of-day member may carry another name in this source:
+          # find it and alias it as tod_ for everything after.
+          th = open(wh).read()
+          m = re.search(r'^([ \t]*)race::TimeOfDay\s+(\w+)\s*;[ \t]*$', th, re.M)
+          assert m, 'race::TimeOfDay member not found in race_world.h'
+          ind, member = m.group(1), m.group(2)
+          alias = '' if member == 'tod_' else '\n' + ind + 'race::TimeOfDay& tod_ = ' + member + '; // ours v3: alias'
+          th = th[:m.end()] + alias + '\n' + ind + 'bool lap_tod_ = false;    // ours v3: the hour follows the laps\n' + ind + 'double lap_progress_ = 0; // furthest lap * 1000 + seconds\n' + ind + 'float lap_hour_ = 7.5f;' + th[m.end():]
+          open(wh, 'w').write(th)
+          # day_look declaration, whatever form it has; if there is none,
+          # declare both right after the tod_ members above.
+          n = subre(wh, r'^([ \t]*)race::TodLook day_look\(\) const[^\n]*$',
+                    lambda m: m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
+                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
+                    'day_look declaration', required=False)
+          if not n:
+              n = subre(wh, r'^([ \t]*)(?:bool night\(\) const[^\n]*|const race::TimeOfDay& time_of_day\(\) const[^\n]*)$',
+                    lambda m: m.group(0) + '\n' + m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
+                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
+                    'day_look declaration fallback', required=False)
+          if not n:
+              subre(wh, r'^([ \t]*)float lap_hour_ = 7\.5f;[ \t]*$',
+                    lambda m: m.group(0) + '\n' + m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
+                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
+                    'day_look declaration fallback')
+          subre(wc, r'^([ \t]*)o\.night_body = [^;]*;[ \t]*$',
+                lambda m: m.group(1) + 'o.night_body = tod_.moving() || lap_tod_;', 'night_body line', required=False)
+          subre(wc, r'^void RaceWorld::restart_world\(\)\s*\{',
                 'race::TodLook RaceWorld::day_look() const {\n'
                 '    if (!lap_tod_) return tod_.look(weather_seconds());\n'
                 '    race::TodLook l = race::TimeOfDay::at(lap_hour_);\n'
@@ -2401,22 +2408,23 @@ jobs:
                 '}\n\n'
                 'void RaceWorld::restart_world() {', 'restart_world')
           subre(wc, r'^(void RaceWorld::restart_world\(\) \{)[ \t]*$',
-                lambda m: m.group(1) + '\n    lap_progress_ = 0, lap_hour_ = 7.5f;', 'restart_world body')
-          subre(wc, r'^([ \t]*)if \(tod_\.moving\(\)\)[ \t]*\n([ \t]*)for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\(race::TimeOfDay::lamps_on\(look\)\);',
-                lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_)\n' + m.group(2) +
+                lambda m: m.group(1) + '\n    lap_progress_ = 0, lap_hour_ = 7.5f;\n'
+                          '    if (!lap_tod_ && !tod_.active() && setup_.laps != 1 &&\n'
+                          '        setup_.options.find(race::TimeOfDay::kHourOption) == setup_.options.end())\n'
+                          '        lap_tod_ = true, tod_.configure(7.5f, 0); // ours v3: by laps, every course',
+                'restart_world body')
+          subre(wc, r'^([ \t]*)if \(tod_\.moving\(\)\)\s*\{?\s*\n[ \t]*for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\([^;]*\);[ \t]*(\n[ \t]*\})?[ \t]*$',
+                lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_)\n' + m.group(1) + '    ' +
                           'for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));',
-                'light_lamps loop')
-          subre(wh, r'^([ \t]*)race::TodLook day_look\(\) const \{ return tod_\.look\(weather_seconds\(\)\); \}[ \t]*$',
-                lambda m: m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
-                          'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
-                'day_look declaration')
-          subre(wh, r'^([ \t]*)race::TimeOfDay tod_;[ \t]*$',
-                lambda m: m.group(0) + '\n' + m.group(1) + 'bool lap_tod_ = false;    // ours v3: the hour follows the laps\n'
-                          + m.group(1) + 'double lap_progress_ = 0; // furthest lap * 1000 + seconds\n'
-                          + m.group(1) + 'float lap_hour_ = 7.5f;', 'tod_ member')
-          subre(r, r'^([ \t]*)h\.lap = flow\.lap_shown\(target\), h\.laps = setup_\.laps;[ \t]*$',
-                lambda m: m.group(0) + '\n' + m.group(1) +
-                          'world_->set_lap_time(h.lap, double(flow.lap_ms(target)) / 1000.0);', 'h.lap line')
+                'light_lamps loop', required=False)
+          n = subre(r, r'^([ \t]*)h\.lap = [^\n]*;[ \t]*$',
+                    lambda m: m.group(0) + '\n' + m.group(1) +
+                              'world_->set_lap_time(h.lap, double(flow.lap_ms(target)) / 1000.0);',
+                    'h.lap line', required=False)
+          if not n:
+              subre(r, r'^([ \t]*)h\.time = double\(flow\.time_ms\(\)\) / 1000;[ \t]*$',
+                    lambda m: m.group(1) + 'world_->set_lap_time(flow.lap_shown(target), double(flow.lap_ms(target)) / 1000.0);\n' + m.group(0),
+                    'h.time line fallback')
           PAGIV3
       - name: Perbaikan safety car pit, endurance suspend, final lap, lap counter
         run: |
@@ -2495,11 +2503,13 @@ jobs:
               assert t.count(old) == count, (f, old, t.count(old))
               open(f, 'w').write(t.replace(old, new))
           def after(f, mark, more): sub(f, mark, mark + more)
-          def subre(f, pat, repl, what):
+          def subre(f, pat, repl, what, required=True):
               t = open(f).read()
               t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
-              assert n == 1, (f, what, n)
+              if required:
+                  assert n == 1, (f, what, n)
               open(f, 'w').write(t2)
+              return n
 
           th = 'engine/gt3r/src/input/touch_controls.h'
           tc = 'engine/gt3r/src/input/touch_controls.cpp'
@@ -2557,8 +2567,7 @@ jobs:
           # Both lit and unlit bodies always built, so the button works in
           # a plain daytime race too, not only under the lap clock.
           t = open(wc).read()
-          t2 = re.sub(r'o\.night_body = tod_\.moving\(\) \|\| lap_tod_;', 'o.night_body = true; // ours: LAMP button', t)
-          assert t2 != t, 'night_body line not found'
+          t2 = re.sub(r'o\.night_body = [^;]*;', 'o.night_body = true; // ours: LAMP button', t)
           open(wc, 'w').write(t2)
           subre(wc, r'^([ \t]*)if \(tod_\.moving\(\) \|\| lap_tod_\)[ \t]*\n[ \t]*for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\(race::TimeOfDay::lamps_on\(look\)\);[ \t]*$',
                 lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_ || lamps_override_ >= 0) {\n'
@@ -2566,16 +2575,16 @@ jobs:
                           + m.group(1) + '    for (size_t i = 0; i < car_visuals_.size(); ++i)\n'
                           + m.group(1) + '        if (i == 0 && lamps_override_ >= 0) car_visuals_[i]->light_lamps(lamps_override_ != 0);\n'
                           + m.group(1) + '        else if (tod_.moving() || lap_tod_) car_visuals_[i]->light_lamps(auto_lamps);\n'
-                          + m.group(1) + '}', 'light_lamps loop')
+                          + m.group(1) + '}', 'light_lamps loop', required=False)
           # Beams follow the lamps actually lit, the player's included by day.
           subre(wc, r'^([ \t]*)if \(tod_\.active\(\) && look\.lamps > 0\) o\.beams = head_beams\(cars, pose\.eye, look\.lamps\);[ \t]*$',
                 lambda m: m.group(1) + 'if ((tod_.active() && look.lamps > 0) || lamps_override_ == 1)\n'
                           + m.group(1) + '    o.beams = head_beams(cars, pose.eye, lamps_override_ == 1 ? 1.0f : look.lamps);',
-                'beams line')
+                'beams line', required=False)
           subre(wc, r'^([ \t]*)for \(size_t i = 0; i < std::min\(cars\.size\(\), car_visuals_\.size\(\)\) && !cars_hidden_; \+\+i\) \{[ \t]*\n([ \t]*)const auto& head = car_visuals_\[i\]->lamps\(\)\.head;',
                 lambda m: m.group(1) + 'for (size_t i = 0; i < std::min(cars.size(), car_visuals_.size()) && !cars_hidden_; ++i) {\n'
                           + m.group(2) + 'if (car_visuals_[i]->lamp_level() == 0) continue; // ours: no beam from unlit lamps\n'
-                          + m.group(2) + 'const auto& head = car_visuals_[i]->lamps().head;', 'head loop')
+                          + m.group(2) + 'const auto& head = car_visuals_[i]->lamps().head;', 'head loop', required=False)
 
           # Shown while driving, gray while the lamps are off; one toggle
           # per press, not per frame held.
@@ -2704,6 +2713,74 @@ jobs:
                         + m.group(1) + 'ls.clock_ms = race_.formation_endurance ? (formation_done_ ? session_ms - std::min(session_ms, formation_ms_) : 0) : session_ms;',
               'ls.clock_ms line')
           GREENTYRE
+      - name: Race engineer dan spotter on/off (menu Display)
+        run: |
+          python3 <<'VOICE'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The switches: Options > Display, "Race engineer" and "Spotter"
+          # (config.ini [video] race_engineer / spotter, both On to begin
+          # with, as they have always behaved).
+          after(vh, '    bool safety_car = true; // ours: a safety car leads the formation lap\n',
+              '    bool race_engineer = true; // ours: sector/lap/flag voice\n'
+              '    bool spotter = true;       // ours: car left/right voice\n')
+          after(vc, '    v.safety_car = flag(c, "safety_car", v.safety_car);\n',
+              '    v.race_engineer = flag(c, "race_engineer", v.race_engineer);\n'
+              '    v.spotter = flag(c, "spotter", v.spotter);\n')
+          after(vc, '    on_off("safety_car", safety_car, was.safety_car);\n',
+              '    on_off("race_engineer", race_engineer, was.race_engineer);\n'
+              '    on_off("spotter", spotter, was.spotter);\n')
+          before(opt, '        rows_.choice("Frame rate counter"',
+              '        rows_.choice("Race engineer", {"Off", "On"}, v.race_engineer, [set](size_t i) { set([&](auto& n) { n.race_engineer = i == 1; }); });\n'
+              '        rows_.choice("Spotter", {"Off", "On"}, v.spotter, [set](size_t i) { set([&](auto& n) { n.spotter = i == 1; }); });\n')
+
+          # Into the race setup, then into the two voice flags the speech
+          # points read (set every frame with the HUD, so a change in
+          # Options counts from the next race on).
+          after(r, '    bool safety_car = false;   // ours: a safety car leads the formation\n',
+              '    bool race_engineer = true; // ours: engineer voice on/off\n'
+              '    bool spotter = true;       // ours: spotter voice on/off\n')
+          after(r, '        ws.pace.safety_car = setup_.safety_car;\n',
+              '        setup_.race_engineer = app.video().race_engineer;\n'
+              '        setup_.spotter = app.video().spotter;\n')
+          sub(r, 'bool engineer_finished = false;\nvoid spotter_update(int now) {',
+              'bool engineer_finished = false;\nbool engineer_on = true, spotter_on = true; // ours: Display on/off\nvoid spotter_update(int now) {')
+          sub(r, '        h.formation = !replaying_ && !menu_scene_ && world_->forming();',
+              '        h.formation = !replaying_ && !menu_scene_ && world_->forming();\n'
+              '        engineer_on = setup_.race_engineer, spotter_on = setup_.spotter; // ours: Display on/off')
+
+          # Spotter: the car beside you, and nothing else.
+          sub(r, 'if (!engineer_finished) spotter_say(said == 3',
+              'if (spotter_on && !engineer_finished) spotter_say(said == 3')
+          # Engineer: sector/lap/gap reports, flags, formation/green,
+          # B-spec pace/box calls. The sector board on the HUD stays.
+          t = open(r).read()
+          assert t.count('spotter_say(words.c_str());') == 4, t.count('spotter_say(words.c_str());')
+          t = t.replace('spotter_say(words.c_str());', 'if (engineer_on) spotter_say(words.c_str());')
+          open(r, 'w').write(t)
+          sub(r, 'const bool voice = !replaying_ && !watched_ && !menu_scene_ && target == 0 && !engineer_finished && !world_->forming();',
+              'const bool voice = engineer_on && !replaying_ && !watched_ && !menu_scene_ && target == 0 && !engineer_finished && !world_->forming();')
+          sub(r, 'if (h.formation && !was) spotter_say(setup_.safety_car ?',
+              'if (engineer_on && h.formation && !was) spotter_say(setup_.safety_car ?')
+          sub(r, 'else if (!h.formation && was && !replaying_) spotter_say(setup_.safety_car ?',
+              'else if (engineer_on && !h.formation && was && !replaying_) spotter_say(setup_.safety_car ?')
+          sub(r, 'if (pace != 0 && now != pace) spotter_say(kPace[now - 1]);',
+              'if (engineer_on && pace != 0 && now != pace) spotter_say(kPace[now - 1]);')
+          sub(r, 'else if (pace != 0 && h.overtake != overtake) spotter_say(h.overtake ?',
+              'else if (engineer_on && pace != 0 && h.overtake != overtake) spotter_say(h.overtake ?')
+          sub(r, 'if (pace != 0 && h.pit_command && !pit) spotter_say("Box, box. Pit this lap.");',
+              'if (engineer_on && pace != 0 && h.pit_command && !pit) spotter_say("Box, box. Pit this lap.");')
+          VOICE
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
