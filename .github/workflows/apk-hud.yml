@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: sxdot/GT4-SpecII-Revisited
-          ref: 8b574087f9f57b9ffd8306a701fd0046b6547b68 # GT4 R-Spec 1.2.0 day-night-smarter-ai (APK Mega)
+          ref: 299442d7978699b017c05b54412c26db28a913fd # GT4 R-Spec 1.2.0-rc1
           submodules: recursive
       - name: Sesuaikan dengan kode R-Spec
         run: |
@@ -2367,7 +2367,6 @@ jobs:
               'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {\n'
               '    lap_dark_ = 0;\n'
               '    lap_lights_ = false;\n'
-              '    if (tod_.active()) return; // ours: native day-night clock chosen in menu wins, no double darkening\n'
               '    if (laps < 2) return; // every course, stock or mod; endurance passes a large lap count\n'
               '    constexpr int kLapsPerPhase = 5;                 // laps per phase\n'
               '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n'
@@ -2382,9 +2381,9 @@ jobs:
               '}\n')
 
           # No sun glare at night.
-          sub(wc, '    m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist) * (tod_.active() ? day_look().sun : 1.0f));',
+          sub(wc, '    m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));',
               '    if (lap_dark_ < 0.5f) // no sun glare at night\n'
-              '        m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist) * (tod_.active() ? day_look().sun : 1.0f));')
+              '        m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));')
           # Lamp glows for every car at night, not only cars with lamps already on.
           sub(wc, 'if (int(i) == hidden || car_visuals_[i]->lamp_level() == 0) continue;',
               'if (int(i) == hidden || (car_visuals_[i]->lamp_level() == 0 && !lap_lights_)) continue;')
@@ -2833,55 +2832,128 @@ jobs:
           assert n == 1, 'ai_pitstop gate not found'
           open(r, 'w').write(t2)
           WEARSUSPEND
-      - name: Auto di Time of day bawaan (cycle pagi-siang-malam per 5 lap)
+      - name: Time of day di custom race (Auto/Morning/Day/Night)
         run: |
-          python3 <<'TODAUTO'
+          python3 <<'TIMEOFDAY'
           import re
           def sub(f, old, new):
               t = open(f).read()
-              assert t.count(old) == 1, (f, old[:70], t.count(old))
+              assert t.count(old) == 1, (f, old, t.count(old))
               open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
 
-          # Ours: "Auto" joins the game's own Time of day row (the custom
-          # race page and the arcade page both use day_rows), second after
-          # "The course's own". No separate menu of ours. Auto is the
-          # pagi-siang-malam cycle per 5 laps; the named times stay the
-          # game's own fixed/moving clock. Its hour is the sentinel -2.
-          sub('src/gt4r/race/time_of_day.h', 'static constexpr int kTimes = 9;',
-              'static constexpr int kTimes = 10; // ours: + Auto, the cycle per 5 laps')
-          sub('src/gt4r/race/time_of_day.cpp',
-              '{"The course\'s own", "track", -1.0f},',
-              '{"The course\'s own", "track", -1.0f},  {"Auto", "auto", -2.0f}, // ours: pagi-siang-malam per 5 laps')
-
-          # A course the game's clock cannot take (night/dusk, some mod
-          # maps) still offers Auto: the cycle is an overlay and works on
-          # every course, mod maps too. Only the named times stay gated.
           q = 'src/gt4r/app/screen_quick_race.cpp'
-          sub(q,
-              '        if (!day_course(course)) {\n'
-              '            r.info("Time of day", "The course\'s own");\n'
-              '            return;\n'
-              '        }\n',
-              '        if (!day_course(course)) { // ours: Auto still offered here\n'
-              '            r.choice("Time of day", {"The course\'s own", "Auto"}, size_t(now.time == 1 ? 1 : 0),\n'
-              '                     [now, set](size_t i) { set({i == 1 ? 1 : 0, now.speed}); });\n'
-              '            return;\n'
-              '        }\n')
-
-          # The race world: Auto (hour -2) turns the native clock off and
-          # the lap cycle on; any named time keeps the native clock and
-          # the cycle off, so there is no double darkening.
+          gh = 'src/gt4r/menu/game.h'
+          r = 'src/gt4r/app/screen_race.cpp'
           wh = 'src/gt4r/app/race_world.h'
           wc = 'src/gt4r/app/race_world.cpp'
-          sub(wh, '    bool lap_lights_ = false; // night: every car lamps on\n',
-              '    bool lap_lights_ = false; // night: every car lamps on\n'
-              '    bool lap_auto_ = false;   // ours: Time of day = Auto, cycle per 5 laps\n')
-          sub(wc, '        tod_.configure(number(race::TimeOfDay::kHourOption, -1), number(race::TimeOfDay::kSpeedOption, 0));\n',
-              '        lap_auto_ = number(race::TimeOfDay::kHourOption, -1) <= -1.5f; // ours: Auto\n'
-              '        tod_.configure(lap_auto_ ? -1.0f : number(race::TimeOfDay::kHourOption, -1), lap_auto_ ? 0.0f : number(race::TimeOfDay::kSpeedOption, 0));\n')
-          sub(wc, '    if (tod_.active()) return; // ours: native day-night clock chosen in menu wins, no double darkening\n',
-              '    if (!lap_auto_) return; // ours: the cycle runs only on Auto; a named time is the native clock\n')
-          TODAUTO
+
+          # The custom race keeps its time of day (config.ini [quickrace_custom]
+          # and saved races: time_of_day, 0 = Auto, 1 = Morning, 2 = Day,
+          # 3 = Night), like its difficulty. Auto is the pagi-siang-malam
+          # cycle per 5 laps as before; the other three stay fixed all race.
+          after(q, '    int difficulty = 0; // ours: 0 Normal, 1 Hard, 2 Very Hard, 3 Legend\n',
+              '    int time_of_day = 0; // ours: 0 Auto (cycle per 5 laps), 1 Morning, 2 Day, 3 Night\n')
+          after(q, '        if (const std::string v = get("difficulty"); !v.empty()) difficulty = std::clamp(std::atoi(v.c_str()), 0, 3);\n',
+              '        time_of_day = 0;\n'
+              '        if (const std::string v = get("time_of_day"); !v.empty()) time_of_day = std::clamp(std::atoi(v.c_str()), 0, 3);\n')
+          after(q, '        cfg.set(section, "difficulty", std::to_string(difficulty));\n',
+              '        cfg.set(section, "time_of_day", std::to_string(time_of_day));\n')
+
+          # The choice on the custom race page, between Endurance and Tires.
+          before(q, '        r.choice("Tires (AI follows you)"',
+              '        r.choice("Time of day", {"Auto", "Morning", "Day", "Night"},\n'
+              '                 size_t(std::clamp(custom_.time_of_day, 0, 3)),\n'
+              '                 [this](size_t i) { custom_.time_of_day = int(i), keep_custom(); });\n')
+
+          # Hand it to the race request at the start, like the difficulty.
+          after(gh, '    int custom_difficulty = 0; // ours: a custom race AI difficulty, 0 Normal .. 3 Legend\n',
+              '    int custom_time_of_day = 0; // ours: 0 Auto, 1 Morning, 2 Day, 3 Night\n')
+          after(q, '            q.custom_difficulty = std::clamp(custom_.difficulty, 0, 3);\n',
+              '            q.custom_time_of_day = std::clamp(custom_.time_of_day, 0, 3);\n')
+
+          # Into the race setup; only a custom race sets it (custom_tire_follow
+          # marks one), so other races keep the Auto cycle as before.
+          after(r, '    int ai_difficulty = 0;     // ours: custom race AI difficulty, 0 Normal .. 3 Legend\n',
+              '    int time_of_day = 0;       // ours: custom race time of day, 0 Auto .. 3 Night\n')
+          t = open(r).read()
+          m = re.search(r'^([ \t]*)setup_\.ai_difficulty = menus_ \? std::clamp\(menus_->game\(\)\.race\.custom_difficulty, 0, 3\) : 0;[ \t]*$', t, re.M)
+          assert m, 'ai_difficulty assignment not found'
+          ind = m.group(1)
+          more = ('\n' + ind + 'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow'
+                  ' ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3) : 0;')
+          open(r, 'w').write(t[:m.end()] + more + t[m.end():])
+          sub(r, 'world_->set_lap_night(h.lap, setup_.endurance_hours > 0 ? 999 : h.laps, double(flow.lap_ms(target)) / 1000.0);',
+              'world_->set_lap_night(h.lap, setup_.endurance_hours > 0 ? 999 : h.laps, double(flow.lap_ms(target)) / 1000.0, setup_.time_of_day);')
+
+          # Fixed Morning/Day/Night in the same overlay the cycle uses:
+          # same darkness values, lamps on at Night (the player's LAMP
+          # button still wins either way). Works on every track, mod maps
+          # too, and even a 1-lap race, since it skips the lap check.
+          sub(wh, 'void set_lap_night(int lap, int laps, double lap_seconds);',
+              'void set_lap_night(int lap, int laps, double lap_seconds, int tod = 0); // tod: 0 Auto cycle, 1 Morning, 2 Day, 3 Night fixed')
+          sub(wc, 'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {',
+              'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds, int tod) {')
+          sub(wc, '    if (laps < 2) return; // every course, stock or mod; endurance passes a large lap count\n'
+                  '    constexpr int kLapsPerPhase = 5;                 // laps per phase\n'
+                  '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',
+              '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n'
+              '    if (tod >= 1 && tod <= 3) { // ours: fixed time of day, whole race\n'
+              '        lap_dark_ = kDark[tod - 1];\n'
+              '        lap_lights_ = tod == 3; // lamps on at night\n'
+              '        return;\n'
+              '    }\n'
+              '    if (laps < 2) return; // Auto: every course, stock or mod; endurance passes a large lap count\n'
+              '    constexpr int kLapsPerPhase = 5; // laps per phase\n')
+          TIMEOFDAY
+      - name: Time of day di arcade (Auto/Morning/Day/Night)
+        run: |
+          python3 <<'TIMEOFDAYARCADE'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          q = 'src/gt4r/app/screen_quick_race.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The arcade choice: Options, "Time of day" (config.ini [video]
+          # time_of_day, 0 = Auto cycle per 5 laps, 1 = Morning, 2 = Day,
+          # 3 = Night), saved like the other switches. The custom race
+          # keeps its own choice on its page and wins over this one.
+          after(vh, '    bool spotter = true;       // ours: car left/right voice\n',
+              '    int time_of_day = 0;       // ours: arcade time of day, 0 Auto .. 3 Night\n')
+          after(vc, '    v.spotter = flag(c, "spotter", v.spotter);\n',
+              '    if (const auto t = c.get(kSection, "time_of_day")) v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3});\n')
+          after(vc, '    on_off("spotter", spotter, was.spotter);\n',
+              '    if (time_of_day != was.time_of_day) c.set(kSection, "time_of_day", std::to_string(time_of_day));\n')
+          before(opt, '        rows_.choice("Frame rate counter"',
+              '        rows_.choice("Time of day", {"Auto", "Morning", "Day", "Night"}, size_t(std::clamp(v.time_of_day, 0, 3)), [set](size_t i) { set([&](auto& n) { n.time_of_day = int(i); }); });\n')
+
+          # The same choice on Arcade's setup page (Quick Race > Single
+          # Race, both the Prologue and the ordinary branch), under Laps,
+          # writing the same Options setting so the two stay in step.
+          sub(q, '            r.choice("Laps", laps, size_t(laps_), [this](size_t i) { laps_ = int(i), keep(); });\n',
+              '            r.choice("Laps", laps, size_t(laps_), [this](size_t i) { laps_ = int(i), keep(); });\n'
+              '            r.choice("Time of day", {"Auto", "Morning", "Day", "Night"},\n'
+              '                     size_t(std::clamp(app_.video().time_of_day, 0, 3)),\n'
+              '                     [this](size_t i) { settings::Video v = app_.video(); v.time_of_day = int(i); app_.set_video(v); });\n',
+              count=2)
+
+          # Into the race: a custom race's own choice first, else the
+          # arcade choice for Arcade's single race and time trial (from
+          # the menus or Quick Race alike). Other races keep Auto.
+          sub(r, 'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3) : 0;',
+              'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3)'
+              ' : (setup_.sequence == "single_race" || sequence_ == "single_race" || setup_.sequence == "time_trial" || sequence_ == "time_trial")'
+              ' ? std::clamp(app.video().time_of_day, 0, 3) : 0; // ours: arcade time of day')
+          TIMEOFDAYARCADE
       - name: Steering wheel mod bergerak smooth (node steering_wheel)
         run: |
           python3 <<'STEERING'
@@ -3312,13 +3384,8 @@ jobs:
                       'constexpr float kDark[3] = {0.18f, 0.0f, 0.78f}; // ours: mod lampu v6 kNightLift 1.35, night scenery brighter',t,count=1)
           assert n==1, 'kDark night value not found'
           # If build source has the newer time-of-day look, apply v6 exactly.
-          if 'kNightLift =' in t:
+          if 'kNightLift' in t:
               t=re.sub(r'kNightLift = [0-9.]+f','kNightLift = 1.35f',t,count=1)
-          elif 'race::TodLook day_look() const { return tod_.look(weather_seconds()); }' in open('src/gt4r/app/race_world.h').read():
-              wh='src/gt4r/app/race_world.h'; th=open(wh).read()
-              th=th.replace('race::TodLook day_look() const { return tod_.look(weather_seconds()); }',
-                'race::TodLook day_look() const { race::TodLook l = tod_.look(weather_seconds()); const float n_lift = l.sun <= 0 ? l.lamps : 0.0f; constexpr float kNightLift = 1.35f; for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kNightLift - 1) * n_lift; return l; } // ours: mod lampu v6',1)
-              open(wh,'w').write(th); print('day_look kNightLift inline applied')
           elif 'RaceWorld::day_look()' in t:
               t,n=re.subn(r'(race::TodLook l = [^;]+;\n)',
                 r"\1    const float n_lift = l.sun <= 0 ? l.lamps : 0.0f; // ours: mod lampu v6\n    constexpr float kNightLift = 1.35f;\n    for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kNightLift - 1) * n_lift;\n",t,count=1)
@@ -3336,7 +3403,7 @@ jobs:
                   t=re.sub(r'kSpread = [0-9.]+f, kReach = [0-9.]+f','kSpread = 0.22f, kReach = 0.04f',t,count=1)
               else:
                   # widen/farther: nearest car two side beams, all tipped up
-                  pat=r'for \(const auto& (?:entry|\[d, b\]) : all\) out\.push_back\((?:entry\.second|b)\);'
+                  pat=r'for \(const auto& entry : all\) out\.push_back\(entry\.second\);'
                   repl=('constexpr float kSpread = 0.22f, kReach = 0.04f; // ours: mod lampu v6 wider/farther\n'
                         '    const size_t limit = size_t(render::DrawOptions::kMaxBeams);\n'
                         '    for (const auto& entry : all) {\n'
@@ -3354,6 +3421,28 @@ jobs:
                         '    }')
                   t,n=re.subn(pat,repl,t,count=1)
                   print('kSpread/kReach applied',n)
+          # Old (rc1) source has no head_beams: its beams are the tier3
+          # CinemaLights in engine/gt3r/src/race/cinema_scene.cpp, and
+          # they only fired on a night course, so our overlay night and
+          # the LAMP button got no beam at all. Apply v6 there instead:
+          # boost 3x, wider cone (kSpread), farther (kReach: less dip,
+          # longer range), and beams whenever the lamps are lit.
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('car.ray_traced ? 0.015f : 0.08f','car.ray_traced ? 0.0f : 0.04f'), # kReach
+           ('if ((night || (wet_road && car.lamps_on))','if ((night || car.lamps_on)'),
+           ('const float gain = night ? (car.ray_traced ? 16.5f : 15.0f) : 4.5f;','const float gain = (car.ray_traced ? 49.5f : 45.0f); // kBeamBoost 3.0'),
+           ('const float range = night ? (car.ray_traced ? 58.0f : 36.0f) : 16.0f;','const float range = car.ray_traced ? 90.0f : 72.0f; // farther'),
+           ('l.cos_outer = 0.64f;','l.cos_outer = 0.46f; // kSpread wider'),
+           ('l.cos_inner = 0.90f;','l.cos_inner = 0.79f;'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          assert c!=corig
+          open(cs,'w').write(c)
+          print('mod lampu v6: tier3 beams boosted/wider/farther, on whenever lamps lit')
           print('mod lampu v6: night lift overlay, head_beams in source =',beams)
           assert t!=orig
           open(wc,'w').write(t)
