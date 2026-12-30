@@ -2437,9 +2437,14 @@ jobs:
                       r'if (int(i) == hidden || car_alpha(i) <= 0) continue;\n\1race::CarVisual::ShadowView', t)
           assert t2 != t, 'shadow loop not found'
           t = t2
-          t2 = t.replace('if (int(i) == hidden || car_visuals_[i]->lamp_level() == 0) continue;',
-                         'if (int(i) == hidden || car_alpha(i) <= 0 || car_visuals_[i]->lamp_level() == 0) continue;')
-          assert t2 != t, 'lamp glow loop not found'
+          # The pagi-siang-malam step just before this rewrote this line to
+          # the lap_lights_ form, so accept that form (and the original):
+          # gone cars draw no glow, night glow stays for every car, and the
+          # player's LAMP override wins either way.
+          t2, n = re.subn(r'if \(int\(i\) == hidden \|\| (?:car_visuals_\[i\]->lamp_level\(\) == 0|\(car_visuals_\[i\]->lamp_level\(\) == 0 && !lap_lights_\))\) continue;',
+                          'if (int(i) == hidden || car_alpha(i) <= 0 || (i == 0 && lamps_override_ == 0) || (car_visuals_[i]->lamp_level() == 0 && !lap_lights_ && !(i == 0 && lamps_override_ == 1))) continue;',
+                          t, count=1)
+          assert n == 1, 'lamp glow loop not found'
           t = t2
           t2 = re.sub(r'if \(int\(i\) == hidden\) continue;\n(\s*)const size_t first = m\.items\.size\(\);',
                       r'if (int(i) == hidden || car_alpha(i) <= 0) continue;\n\1const size_t first = m.items.size();', t)
@@ -2466,7 +2471,9 @@ jobs:
                           'const bool final_lap = s.left_ms == 0 || (s.left_ms < 0 && s.laps > 1 && s.lap >= s.laps);')
           assert t2 != t, 'final_lap definition not found'
           # Lap counter back in endurance (LAP n, no total), by request.
-          t2 = t2.replace('if (!s.no_lap && s.left_ms < 0) {', 'if (!s.no_lap) {')
+          # Assert it: a silent no-op here would leave the counter hidden.
+          t2, n = re.subn(r'if \(!s\.no_lap(?: && s\.left_ms < 0)?\) \{', 'if (!s.no_lap) {', t2, count=1)
+          assert n == 1, 'lap counter condition not found'
           open(c, 'w').write(t2)
           BUGFIX
       - name: Tombol lampu mobil (bisa diedit di layout control)
@@ -2532,7 +2539,7 @@ jobs:
           # following pagi-siang-malam as before.
           subre(wh, r'^([ \t]*)void set_lap_night\(int lap, int laps, double lap_seconds\);[ \t]*$',
                 lambda m: m.group(0) + '\n' + m.group(1) + 'bool player_lamps_on() const { // ours: the LAMP button state\n'
-                          + m.group(1) + '    return lamps_override_ >= 0 ? lamps_override_ != 0 : lap_lights_ || night_;\n'
+                          + m.group(1) + '    return lamps_override_ >= 0 ? lamps_override_ != 0 : lap_lights_ || (!car_visuals_.empty() && car_visuals_[0]->lamp_level() > 0);\n'
                           + m.group(1) + '}\n'
                           + m.group(1) + 'void toggle_player_lamps() { lamps_override_ = player_lamps_on() ? 0 : 1; }',
                 'set_lap_time declaration')
