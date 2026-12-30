@@ -2459,7 +2459,7 @@ jobs:
           assert m, 'suspend limit_minutes line not found'
           ind = m.group(1)
           repl = (ind + 'v.limit_minutes = setup_.limit_seconds > 0 ? (setup_.limit_seconds + 59) / 60 : 0;\n'
-                  + ind + 'if (flow_.setup().limit_ms > 0) v.limit_minutes = int(flow_.setup().limit_ms / 60000), v.laps = 0, v.menu_laps = 0; // ours: endurance suspend keeps its clock\n')
+                  + ind + 'if (flow_.setup().limit_ms > 0) v.limit_minutes = int(flow_.setup().limit_ms / 60000), v.laps = 0; // ours: endurance suspend keeps its clock\n')
           open(r, 'w').write(t[:m.start()] + repl + t[m.end():])
 
           # FINAL LAP only when the clock is actually up in a timed race,
