@@ -2882,6 +2882,180 @@ jobs:
           sub(wc, '    if (tod_.active()) return; // ours: native day-night clock chosen in menu wins, no double darkening\n',
               '    if (!lap_auto_) return; // ours: the cycle runs only on Auto; a named time is the native clock\n')
           TODAUTO
+      - name: Steering wheel mod bergerak smooth (node steering_wheel)
+        run: |
+          python3 <<'STEERING'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old[:70], t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def subre(f, pat, repl, label):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, label, n)
+              open(f, 'w').write(t2)
+
+          cv = 'src/gt4r/race/car_visual.cpp'
+          subre(cv, r'^#include <algorithm>[ \t]*\n', lambda m: m.group(0) + '#include <functional> // ours: steering node walk\n#include <cstdio> // ours: steering pivot name\n', 'functional include')
+          ch = 'src/gt4r/race/car_visual.h'
+          rw = 'src/gt4r/app/race_world.cpp'
+
+          # Smoothing state + the road-wheel angle as the target, so the
+          # wheel follows the buttons smoothly even with no driver figure.
+          subre(ch, r'^([ \t]*)std::vector<render::Mat4> turns;[^\n]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float steer_smooth = 0; // ours: smoothed steering-wheel angle (rad)\n',
+                'Motion steer_smooth')
+          subre(ch, r'^([ \t]*)float steering_wheel = 0;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float road_steer = 0; // ours: steering-wheel target from the front wheels (rad, + left)\n',
+                'MotionInput road_steer')
+          subre(rw, r'^([ \t]*)in\.brake = cars\[i\]\.brake, in\.brake_lamps = cars\[i\]\.brake_lamps;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'in.road_steer = -5.625f * (cars[i].wheels[0].steer + cars[i].wheels[1].steer); // ours: x11.25 avg; steer + is right, so negated: + is left\n',
+                'race_world road_steer')
+
+          # own_body: split a steering_wheel node out of the mod GLB body.
+          sub(cv,
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses) {',
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses,\n'
+              '                      scene::Model* steer_model, std::array<float, 16>* steer_pivot) {')
+          sub(cv,
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    scene::Model m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(*b.glb, go, m);',
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    // Ours: a node named steering_wheel is a moving part of its own,\n'
+              '    // turned smoothly with the steering (see step_motion).\n'
+              '    Bytes body_glb, steer_glb;\n'
+              '    float steer_px = 0, steer_py = 0, steer_pz = 0; bool steer_pivot_given = false; // ours: exact pivot from the node name\n'
+              '    ByteSpan body_file = *b.glb;\n'
+              '    if (steer_model && steer_pivot) try {\n'
+              '        const gt3r::json::Value doc = gt3r::json::Value::parse(glb_json(*b.glb));\n'
+              '        const auto& nodes = doc["nodes"].items();\n'
+              '        std::vector<int> slots(nodes.size(), 0);\n'
+              '        std::vector<char> seen(nodes.size(), 0);\n'
+              '        std::function<void(size_t, bool)> mark = [&](size_t i, bool on) {\n'
+              '            if (seen[i]) return; seen[i] = 1; // ours: no cycle can hang/crash the walk\n'
+              '            std::string n = nodes[i]["name"].string();\n'
+              '            for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));\n'
+              '            if (const size_t pp = n.find("steering_wheel_p_"); pp != std::string::npos &&\n'
+              '                std::sscanf(n.c_str() + pp, "steering_wheel_p_%f_%f_%f", &steer_px, &steer_py, &steer_pz) == 3)\n'
+              '                steer_pivot_given = true; // ours: glb-frame wheel centre\n'
+              '            on = on || n.find("steering_wheel") != std::string::npos || n.find("steeringwheel") != std::string::npos ||\n'
+              '                 n.find("steer_wheel") != std::string::npos;\n'
+              '            if (on) slots[i] = 1;\n'
+              '            for (const auto& c : nodes[i]["children"].items())\n'
+              '                if (const int k = c.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), on);\n'
+              '        };\n'
+              '        const auto& scenes = doc["scenes"];\n'
+              '        const int scene_at = doc["scene"].integer(0);\n'
+              '        if (scene_at >= 0 && size_t(scene_at) < scenes.size())\n'
+              '            for (const auto& rn : scenes[size_t(scene_at)]["nodes"].items())\n'
+              '                if (const int k = rn.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), false);\n'
+              '        bool any = false;\n'
+              '        for (size_t i = 0; i < nodes.size(); ++i) any |= slots[i] == 1 && nodes[i].has("mesh");\n'
+              '        if (any) {\n'
+              '            body_glb = glb_of_slot(*b.glb, doc, slots, 0);\n'
+              '            steer_glb = glb_of_slot(*b.glb, doc, slots, 1);\n'
+              '            body_file = body_glb;\n'
+              '        }\n'
+              '    } catch (const std::exception&) {\n'
+              '        body_glb.clear(), steer_glb.clear(), body_file = *b.glb;\n'
+              '    }\n'
+              '    scene::Model m = gt3r::load_glb(body_file, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(body_file, go, m);')
+          sub(cv,
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    m.compute_bounds();\n'
+              '    return m;',
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    body_glb.clear(), body_glb.shrink_to_fit(); // ours: free the split copy before loading the wheel\n'
+              '    if (!steer_glb.empty()) try {\n'
+              '        gt3r::GlbOptions so = go;\n'
+              '        so.generate_lods = false; // (drawn at the near level, in the cockpit)\n'
+              '        *steer_model = gt3r::load_glb(steer_glb, so, name + "/steering_wheel");\n'
+              '        steer_glb.clear(), steer_glb.shrink_to_fit();\n'
+              '        lower(*steer_model);\n'
+              '        share_textures(*steer_model);\n'
+              '        // Ours: the part is drawn at the body LOD; give it every level or\n'
+              '        // selecting the car in the showroom (far LOD) can force-close.\n'
+              '        const size_t steer_meshes = steer_model->meshes.size();\n'
+              '        for (int lod = 1; lod < 3; ++lod)\n'
+              '            for (size_t i = 0; i < steer_meshes; ++i) {\n'
+              '                steer_model->meshes.push_back(steer_model->meshes[i]);\n'
+              '                steer_model->meshes.back().lod = lod;\n'
+              '            }\n'
+              '        steer_model->compute_bounds();\n'
+              '        // Pivot: the exact wheel centre when the node name gives it\n'
+              '        // (glb frame: x/z flip to the body frame, y less the lowering),\n'
+              '        // else the bounds centre. Column axis rearward drops a touch\n'
+              '        // (wheel top toward the driver): tilt negative, small.\n'
+              '        const float cx = steer_pivot_given ? -steer_px : 0.5f * (steer_model->bounds_min[0] + steer_model->bounds_max[0]);\n'
+              '        const float cy = steer_pivot_given ? steer_py - down : 0.5f * (steer_model->bounds_min[1] + steer_model->bounds_max[1]);\n'
+              '        const float cz = steer_pivot_given ? -steer_pz : 0.5f * (steer_model->bounds_min[2] + steer_model->bounds_max[2]);\n'
+              '        const float tilt = -0.05f, cs = std::cos(tilt), sn = std::sin(tilt);\n'
+              '        *steer_pivot = {1, 0, 0, 0, 0, cs, -sn, 0, 0, sn, cs, 0, cx, cy, cz, 1};\n'
+              '    } catch (const std::exception&) {\n'
+              '        // Ours: never force-close on the wheel: fall back to the whole\n'
+              '        // body as made (wheel static) instead of a split body.\n'
+              '        *steer_model = scene::Model{};\n'
+              '        m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
+              '        lower(m);\n'
+              '    }\n'
+              '    m.compute_bounds();\n'
+              '    return m;')
+
+          # Constructor: keep the split wheel, add it as a moving part
+          # after the brake loop (so body_levels never overwrites it).
+          sub(cv,
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;',
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;\n'
+              '    scene::Model steer_model; // ours: the mod steering_wheel node\n'
+              '    std::array<float, 16> steer_pivot{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};')
+          sub(cv, 'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses);',
+              'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses, &steer_model, &steer_pivot);')
+          sub(cv,
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).',
+              '    if (!steer_model.meshes.empty()) { // ours: the mod steering wheel as a turned part\n'
+              '        if (!moving_) moving_ = std::make_unique<Moving>();\n'
+              '        // Ours: into the list FIRST, then to_gpu. In the menu to_gpu\n'
+              '        // only records the slot address for a later upload, so the\n'
+              '        // part must already sit at its final address (a local part\n'
+              '        // moved into the vector afterwards left a dangling address\n'
+              '        // and force-closed when the car was picked). No second brake\n'
+              '        // slot: a mod body is always drawn from slot 0.\n'
+              '        moving_->parts.reserve(moving_->parts.size() + 1);\n'
+              '        moving_->parts.push_back(Moving::Part{});\n'
+              '        Moving::Part& part = moving_->parts.back();\n'
+              '        part.op = 0x06, part.cell = mdls::kSteeringWheelTurn;\n'
+              '        part.pivot = steer_pivot;\n'
+              '        part.pivot_inverse = inverse_affine(steer_pivot);\n'
+              '        to_gpu(part.gpu[0], std::move(steer_model));\n'
+              '    }\n'
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).')
+
+          # Smooth following: exponential damping toward the target angle,
+          # clamped like a real wheel, in step_motion.
+          sub(cv, '    if (!mv.parts.empty()) m.turns = part_matrices(m.state, in);',
+              '    if (!mv.parts.empty()) {\n'
+              '        MotionInput smooth = in; // ours: the wheel follows smoothly, never snapping\n'
+              '        const float target = std::clamp(in.road_steer != 0.0f ? in.road_steer : in.steering_wheel, -2.4f, 2.4f);\n'
+              '        const float k = 1.0f - std::exp(-14.0f * std::max(seconds, 0.0f));\n'
+              '        m.steer_smooth += (target - m.steer_smooth) * k;\n'
+              '        smooth.steering_wheel = m.steer_smooth;\n'
+              '        m.turns = part_matrices(m.state, smooth);\n'
+              '    }')
+          sub(cv, '    m.turns = moving_->still_turns;',
+              '    m.turns = moving_->still_turns;\n    m.steer_smooth = 0; // ours')
+          print("steering wheel mod terpasang")
+          STEERING
       - name: Tombol ATUR kamera
         run: |
           python3 - <<'CAM'
