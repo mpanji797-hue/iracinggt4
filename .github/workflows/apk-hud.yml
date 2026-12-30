@@ -1538,57 +1538,113 @@ jobs:
                   }
           ''')
           FORMASI
-      - name: Mod siang-malam (semua map, termasuk mod course)
+      - name: Grid formasi mengikuti arah track (semua map)
         run: |
-          python3 <<'MALAM'
-          def patch(f, pairs):
-              t = open(f).read()
-              for old, new in pairs:
-                  assert t.count(old) == 1, (f, old)
-                  t = t.replace(old, new)
-              open(f, 'w').write(t)
-          patch('src/gt4r/app/race_world.h', [
-              ("""    double weather_seconds() const;
-              float weather_flash() const;""",
-               """    double weather_seconds() const;
-              float weather_flash() const;
-              // Night by lap (every course, built-in or mod): called each frame with the shown car's lap.
-              void set_lap_night(int lap, int laps, double lap_seconds);"""),
-              ("""private:
-              std::optional<std::array<gt3r::ee::F, 11>> hand_speeds_;""",
-               """private:
-              float lap_night_ = 0; // 0 day .. 1 night
-              std::optional<std::array<gt3r::ee::F, 11>> hand_speeds_;"""),
-          ])
-          patch('src/gt4r/app/race_world.cpp', [
-              ("""double RaceWorld::weather_seconds() const { return double(impl_->weather_steps) * (setup_.rate.fifty() ? 1.0 / 50 : 1.0 / 60); }
-          """,
-               """double RaceWorld::weather_seconds() const { return double(impl_->weather_steps) * (setup_.rate.fifty() ? 1.0 / 50 : 1.0 / 60); }
-
-          void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {
-              lap_night_ = 0;
-              if (laps < 2) return; // every course, built-in or mod
-              const int first = std::max(2, (laps + 1) / 2); // 10 laps: lap 5; 2 laps: lap 2
-              if (lap < first) return;
-              lap_night_ = lap > first ? 1.0f : float(std::clamp(lap_seconds / 30.0, 0.0, 1.0)); // fades over 30 s
-          }
-          """),
-              ("""    if (m.weather_on()) {
-                  gt3r::render::ScreenBatch w;
-                  w.rect = rect;
-                  gt3r::race::add_weather_overlay(w, m.weather.darkness, weather_flash());""",
-               """    if (m.weather_on() || lap_night_ > 0) {
-                  gt3r::render::ScreenBatch w;
-                  w.rect = rect;
-                  const float dark = m.weather_on() ? m.weather.darkness : 0.0f;
-                  gt3r::race::add_weather_overlay(w, std::max(dark, 0.6f * lap_night_), weather_flash());"""),
-          ])
-          patch('src/gt4r/app/screen_race.cpp', [
-              ("""        h.lap = flow.lap_shown(target), h.laps = setup_.laps;""",
-               """        h.lap = flow.lap_shown(target), h.laps = setup_.laps;
-                  world_->set_lap_night(h.lap, h.laps, double(flow.lap_ms(target)) / 1000.0);"""),
-          ])
-          MALAM
+          python3 <<'GRIDTRACK'
+          # Places past the course's own grid (a field wider than the grid, e.g. >10 cars
+          # at Le Mans) used to be put in a straight line backwards from the first grid
+          # place, with the first place's heading: on a start straight that bends (Ford
+          # chicane behind the Le Mans grid) the back rows landed off the road, inside
+          # the buildings, and stuck there. Extension places now follow the course:
+          # the same two columns as the original grid (each column's lateral offset and
+          # stagger kept), one row spacing per row measured from the original grid,
+          # walked backwards along the road in small steps so the anchor stays on the
+          # same stretch of road around the bend, heading along the track there.
+          # Applies to every course, not just Le Mans; places on the original grid are
+          # untouched.
+          f = 'src/gt4r/sim/session.cpp'
+          t = open(f).read()
+          old = """        } else if (size_t(want) >= places.size()) {
+                      at = places[0];
+                      const float back = 8.0f * float(want);
+                      at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                      GroundHit h;
+                      if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                  }
+                  """
+          assert t.count(old) == 1, ('session.cpp extension place', t.count(old))
+          new = """        } else if (size_t(want) >= places.size()) {
+                      // (ours: an extension place past the road's grid follows the course back
+                      // from the original grid, in its column, instead of a straight line back
+                      // from the first place into whatever stands behind the start)
+                      at = places[size_t(want) % places.size()];
+                      const course::Runway::Place& ref = places[places.size() >= 2 ? size_t(want) % 2 : 0];
+                      float v_ref = 0;
+                      if (road_->length > 0 && ground_->distance_along(ref.pos, v_ref)) {
+                          float spacing = 9.5f; // a row's metres, measured from the grid itself
+                          float v_front = 0, v_next_row = 0;
+                          if (places.size() >= 3 && ground_->distance_along(places[0].pos, v_front) &&
+                              ground_->distance_along(places[2].pos, v_next_row)) {
+                              float measured = v_front - v_next_row;
+                              while (measured < -road_->length * 0.5f) measured += road_->length;
+                              while (measured > road_->length * 0.5f) measured -= road_->length;
+                              if (measured >= 5.0f && measured <= 15.0f) spacing = measured;
+                          }
+                          const float target = v_ref - spacing * float(want / 2);
+                          Vec3 point, dir, middle;
+                          float width = 0;
+                          ground_->middle_at(v_ref, point, dir);
+                          if (!ground_->road_middle(v_ref, start.material, ref.pos, middle, &width)) middle = point;
+                          Vec3 left, right;
+                          ground_->gate_at(v_ref, left, right);
+                          float sx = right.x - left.x, sz = right.z - left.z;
+                          const float sl = std::hypot(sx, sz);
+                          if (sl > 1e-4f) sx /= sl, sz /= sl;
+                          float lat = (ref.pos.x - middle.x) * sx + (ref.pos.z - middle.z) * sz;
+                          if (width > 3.0f) lat = std::clamp(lat, -width * 0.5f + 1.2f, width * 0.5f - 1.2f);
+                          // Walk back along the road a few metres at a time, the anchor staying
+                          // on the same stretch, so the place follows the bend behind the grid.
+                          Vec3 anchor = middle, prev = middle;
+                          float v = v_ref, target_width = width;
+                          while (v > target) {
+                              prev = anchor;
+                              v = std::max(target, v - 4.0f);
+                              ground_->middle_at(v, point, dir);
+                              Vec3 m;
+                              float w = 0;
+                              if (ground_->road_middle(v, start.material, anchor, m, &w)) {
+                                  anchor = m;
+                                  if (w > 0) target_width = w;
+                              } else anchor = point;
+                          }
+                          float fx = prev.x - anchor.x, fz = prev.z - anchor.z;
+                          if (std::hypot(fx, fz) < 0.5f) fx = dir.x, fz = dir.z;
+                          ground_->gate_at(v, left, right);
+                          sx = right.x - left.x, sz = right.z - left.z;
+                          const float tl = std::hypot(sx, sz);
+                          if (tl > 1e-4f) sx /= tl, sz /= tl;
+                          bool placed = false;
+                          const float cands[3] = {lat, lat * 0.5f, 0.0f};
+                          for (const float cand : cands) {
+                              const float use = target_width > 3.0f
+                                                    ? std::clamp(cand, -target_width * 0.5f + 1.2f, target_width * 0.5f - 1.2f)
+                                                    : cand;
+                              Vec3 pos{anchor.x + sx * use, anchor.y, anchor.z + sz * use};
+                              GroundHit h;
+                              if (!ground_->at_place(pos, h) || (h.flags & 1) != 0) continue; // not on the road, or the pit lane
+                              RoadGround::WallHit wall;
+                              if (ground_->nearest_wall(pos, 1.1f, wall)) continue; // against a wall/building
+                              pos.y = h.point.y;
+                              at.pos = pos, placed = true;
+                              break;
+                          }
+                          if (!placed) {
+                              at.pos = anchor;
+                              GroundHit h;
+                              if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                          }
+                          at.heading = std::atan2(fx, fz); // facing along the track there
+                      } else {
+                          at = places[0];
+                          const float back = 8.0f * float(want);
+                          at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                          GroundHit h;
+                          if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                      }
+                  }
+                  """
+          open(f, 'w').write(t.replace(old, new))
+          GRIDTRACK
       - name: Endurance 1-24 jam (pilihan di Options)
         run: |
           python3 <<'ENDURANCE'
@@ -1602,7 +1658,6 @@ jobs:
           vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
           opt = 'src/gt4r/app/screen_settings.cpp'
           r = 'src/gt4r/app/screen_race.cpp'
-          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
 
           # The choice: Options, "Endurance race" (config.ini [video] endurance_hours, 0 = off).
           after(vh, '    bool formation_lap = false; // ours\n', '    int endurance_hours = 0; // ours: 0 = off, else 1..24\n')
@@ -1629,23 +1684,6 @@ jobs:
           after(r, '        if (setup_.limit_seconds > 0) fs.limit_ms = s64(setup_.limit_seconds) * 1000;\n',
               '        if (setup_.endurance_hours > 0) fs.laps = 0, fs.limit_ms = s64(setup_.endurance_hours) * 3600000;\n')
 
-          # Night follows the clock: one full day-night cycle spread over the race, starting at
-          # 16:00, dusk 17:00-19:00, night, dawn 05:00-07:00 (every course, built-in or mod).
-          after(wh, '    void set_lap_night(int lap, int laps, double lap_seconds);\n',
-              '    void set_endurance_night(double elapsed_seconds, double total_seconds);\n')
-          before(wc, 'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {', '''void RaceWorld::set_endurance_night(double elapsed_seconds, double total_seconds) {
-              lap_night_ = 0;
-              if (total_seconds <= 0) return; // every course, built-in or mod
-              double clock = 16.0 + 24.0 * std::clamp(elapsed_seconds / total_seconds, 0.0, 1.0);
-              if (clock >= 24.0) clock -= 24.0;
-              if (clock >= 19.0 || clock < 5.0) lap_night_ = 1.0f;
-              else if (clock >= 17.0) lap_night_ = float((clock - 17.0) / 2.0);
-              else if (clock < 7.0) lap_night_ = float(1.0 - (clock - 5.0) / 2.0);
-          }
-
-          ''')
-          sub(r, '        world_->set_lap_night(h.lap, h.laps, double(flow.lap_ms(target)) / 1000.0);',
-              '        if (setup_.endurance_hours > 0) world_->set_endurance_night(double(flow.time_ms()) / 1000.0, setup_.endurance_hours * 3600.0);\n        else world_->set_lap_night(h.lap, h.laps, double(flow.lap_ms(target)) / 1000.0);')
           ENDURANCE
       - name: Endurance di custom race (Off/1-24 jam)
         run: |
@@ -1701,6 +1739,444 @@ jobs:
                   + ind + '}\n')
           open(q, 'w').write(t[:m.end()] + more + t[m.end():])
           CUSTOMENDURANCE
+      - name: AI tyre/fuel wear strong + pitstop
+        run: |
+          python3 <<'AIPITSTOP'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+
+          # The choice: Options, "AI tyre/fuel wear" (config.ini [video] ai_pitstop, Strong to begin with).
+          after(vh, '    int endurance_hours = 0; // ours: 0 = off, else 1..24\n', '    bool ai_pitstop = true; // ours: strong tyre/fuel wear, AI pit stops\n')
+          after(vc, '    if (const auto t = c.get(kSection, "endurance_hours")) v.endurance_hours = step_of(std::atoi(t->c_str()), {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24});\n',
+              '    v.ai_pitstop = flag(c, "ai_pitstop", v.ai_pitstop);\n')
+          after(vc, '    if (endurance_hours != was.endurance_hours) c.set(kSection, "endurance_hours", std::to_string(endurance_hours));\n',
+              '    on_off("ai_pitstop", ai_pitstop, was.ai_pitstop);\n')
+          before(opt, '        rows_.choice("Endurance race"',
+              '        rows_.choice("AI tyre/fuel wear", {"Off", "Strong"}, v.ai_pitstop, [set](size_t i) { set([&](auto& n) { n.ai_pitstop = i == 1; }); });\n')
+
+          # The race: ordinary offline races alone, the same exclusions as formation/endurance.
+          # Computed after endurance so a timed race keeps it (its laps are already 0 there).
+          after(wh, '    int lan_wear = -1, lan_boost = 0;\n', '    bool ai_pitstop = false; // ours: strong tyre/fuel wear for every car, AI pit stops\n    int endurance_hours = 0; // ours: the pit request follows the clock, not the lap count\n')
+          after(r, '    int endurance_hours = 0;   // ours: a timed endurance race\n', '    bool ai_pitstop = false;   // ours: strong tyre/fuel wear, AI pit stops\n')
+          after(r, '        if (setup_.endurance_hours > 0) setup_.laps = 0;\n',
+              '        setup_.ai_pitstop = app.video().ai_pitstop && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&\n'
+              '                                !setup.world_record && setup.skip == 0 && setup.cars > 1 &&\n'
+              '                                setup.start != race::StartType::None && !(app.db() && app.db()->prologue()) &&\n'
+              '                                setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&\n'
+              '                                setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&\n'
+              '                                setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest";\n'
+              '                  ws.ai_pitstop = setup_.ai_pitstop;\n'
+              '                  ws.endurance_hours = setup_.endurance_hours;\n')
+
+          # Fuel counted for every car (the game's own tank, burn by engine output and pit
+          # request when what is left will not cover the marker plus a lap), even on a course
+          # or in an event that would not count it. The player's car too: one rule for the field.
+          before(wc, '            counts_fuel_ = !entries.empty() && entries[0].fuel;\n',
+              '            if (setup_.ai_pitstop) for (auto& e : entries) e.fuel = true;\n')
+
+          # Tyre wear Strong: the game's own strong set (tire_damage 2 / lan wear 2), in place
+          # of the event's wear, so grip falls, the HUD wear shows, and the AI asks for the pits
+          # below the wear limit. After the event/lan wear above, before the drivers are made.
+          before(wc, "            // The computer drivers: every car but the player's (his too when he watches).\n",
+              '            if (setup_.ai_pitstop) {\n'
+              '                u8 rule_block[0x80] = {};\n'
+              '                const u8 wear[9] = {6, 40, 12, 1, 5, 3, 0, 4, 5}; // strong\n'
+              '                for (int k = 0; k < 9; ++k) rule_block[0x2C + k] = wear[k];\n'
+              '                session_->set_wear_rules(rule_block, true, program);\n'
+              '            }\n')
+
+          # In an endurance race the pit request follows the clock: no lap count cutting it
+          # off part-way, and no new request once the time is up.
+          sub(wc, '                    pr.laps = setup_.laps;\n',
+              '                    pr.laps = setup_.endurance_hours > 0 ? 0 : setup_.laps;\n')
+          sub(wc, "                    pr.limit_minutes = u32(race::row_time_limit_ms(setup_.event_row) / 60000); // (the conductor's +0xF850)\n",
+              '                    pr.limit_minutes = setup_.endurance_hours > 0 ? u32(setup_.endurance_hours * 60) : u32(race::row_time_limit_ms(setup_.event_row) / 60000);\n')
+          AIPITSTOP
+      - name: Pilihan ban custom race (AI mengikuti pemain)
+        run: |
+          python3 <<'CUSTOMTIRES'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+
+          q = 'src/gt4r/app/screen_quick_race.cpp'
+          gh = 'src/gt4r/menu/game.h'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The custom race keeps its tire choice (config.ini [quickrace_custom] and saved
+          # races: tire, -1 = Auto/the car's default, else the game's tire kind 0..12).
+          after(q, '    int endurance_hours = 0; // ours: 0 = off, else 1..24\n',
+              '    int tire = -1; // ours: -1 = Auto, else 0..12 (Comfort N1 .. Racing R5, Dirt, Snow)\n')
+          after(q, '        if (const std::string v = get("endurance_hours"); !v.empty()) { const int h = std::atoi(v.c_str()); endurance_hours = std::clamp(h, 0, 24); }\n',
+              '        tire = -1;\n'
+              '        if (const std::string v = get("tire"); !v.empty()) tire = std::clamp(std::atoi(v.c_str()), -1, 12);\n')
+          after(q, '        cfg.set(section, "endurance_hours", std::to_string(endurance_hours));\n',
+              '        cfg.set(section, "tire", std::to_string(tire));\n')
+
+          # The choice on the custom race page, under Endurance. The same kind is handed to
+          # every entry at the start (arcade_tires), so the AI starts on the player's tire.
+          after(q, '                 [this](size_t i) { custom_.endurance_hours = int(i), keep_custom(); });\n',
+              '        r.choice("Tires (AI follows you)", {"Auto (car\'s default)", "Comfort N1", "Comfort N2", "Comfort N3", "Sports S1", "Sports S2", "Sports S3", "Racing R1", "Racing R2", "Racing R3", "Racing R4", "Racing R5", "Dirt", "Snow"},\n'
+              '                 size_t(std::clamp(custom_.tire, -1, 12) + 1),\n'
+              '                 [this](size_t i) { custom_.tire = int(i) - 1, keep_custom(); });\n')
+
+          # Mark the request as a custom race whose field follows the player's tires, and
+          # start from the chosen kind instead of the car's default when one is chosen.
+          after(gh, '    std::string tire_type = "medium"; // Prologue\'s tire grip by its names ("unselectable", "low", "high", "medium", "racing": 0x401C20)\n',
+              '    bool custom_tire_follow = false; // ours: a custom race; the AI follows the player\'s tires\n')
+          sub(q, '            const bool normal = call(vm, "main::menu::MCarData::IsTireNormal", {Value::string(custom_.car.label)}).truthy();\n'
+                 '            q.tire = loose ? 11 : normal ? 4 : 1 + 6;\n',
+              '            const bool normal = call(vm, "main::menu::MCarData::IsTireNormal", {Value::string(custom_.car.label)}).truthy();\n'
+              '            q.tire = custom_.tire >= 0 ? std::clamp(custom_.tire, 0, 12) : loose ? 11 : normal ? 4 : 1 + 6;\n'
+              '            q.custom_tire_follow = true;\n')
+
+          # If the player changes front/rear tires again on Quick Tune just before the
+          # start, fit those same kinds to every AI car too (each car's own fitting part).
+          after(r, '''    void set_player_equipment(const sim::Equipment& eq) {
+                  setup_.player_equipment = eq;
+                  world_->set_equipment(0, eq);
+                  stale_ = true;
+              }
+          ''', '''    void set_opponent_equipment(size_t i, const sim::Equipment& eq) { // ours: custom race tire follow
+                  if (i >= setup_.opponent_equipment.size()) setup_.opponent_equipment.resize(i + 1);
+                  setup_.opponent_equipment[i] = eq;
+                  world_->set_equipment(i + 1, eq);
+                  stale_ = true;
+              }
+          ''')
+          after(r, '            setup_.player_equipment = eq;\n            race_->set_player_equipment(eq);\n',
+              '            if (menus_->game().race.custom_tire_follow) {\n'
+              '                gt3r::Vfs* vfs = app_.vfs();\n'
+              '                setup_.opponent_equipment.resize(setup_.opponents.size());\n'
+              '                for (size_t i = 0; i < setup_.opponents.size(); ++i) {\n'
+              '                    sim::Equipment oe;\n'
+              '                    if (setup_.opponent_equipment[i]) oe = *setup_.opponent_equipment[i];\n'
+              '                    else if (!sim::stock_car(*sdb, program, setup_.opponents[i], oe)) continue;\n'
+              '                    else oe.set_b(0x18, 0xFF);\n'
+              '                    sim::fit_race_tires(*sdb, [vfs](const std::string& path) { return vfs->read(path); }, oe, setup_.course_kind, t.front_tire, t.rear_tire);\n'
+              '                    setup_.opponent_equipment[i] = oe;\n'
+              '                    race_->set_opponent_equipment(i, oe);\n'
+              '                }\n'
+              '                LOG_INFO("Drive: custom race tires: the AI follows the player (%d / %d)", t.front_tire, t.rear_tire);\n'
+              '            }\n')
+          CUSTOMTIRES
+      - name: Safety car formation (masuk pit lalu hilang)
+        run: |
+          python3 <<'SAFETYCAR'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          h, c = 'src/gt4r/app/race_hud.h', 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The choice: Options, "Safety car formation" (config.ini [video] safety_car, On to
+          # begin with; it only acts when the formation lap is on).
+          after(vh, '    bool ai_pitstop = true; // ours: strong tyre/fuel wear, AI pit stops\n',
+              '    bool safety_car = true; // ours: a safety car leads the formation lap\n')
+          after(vc, '    v.ai_pitstop = flag(c, "ai_pitstop", v.ai_pitstop);\n',
+              '    v.safety_car = flag(c, "safety_car", v.safety_car);\n')
+          after(vc, '    on_off("ai_pitstop", ai_pitstop, was.ai_pitstop);\n',
+              '    on_off("safety_car", safety_car, was.safety_car);\n')
+          before(opt, '        rows_.choice("Formation lap"',
+              '        rows_.choice("Safety car formation", {"Off", "On"}, v.safety_car, [set](size_t i) { set([&](auto& n) { n.safety_car = i == 1; }); });\n')
+
+          # The drivers: the safety car is the field's last entry, in front of pole. It leads
+          # at 70 km/h, the formation's leader follows it, and near the end of the lap it is
+          # sent down the pit lane; once the leader is back at the line it is gone (hidden
+          # and without contact, see RaceWorld::hide_safety) and held stopped in the pits.
+          # No safety car for a crash: formation only.
+          after(dh, 'bool formation = false; //', ' bool safety_car = false; //')
+          after(dh, '    bool forming() const { return forming_; }\n',
+              '    bool safety_gone() const { return safety_gone_; }\n')
+          after(dh, '            float form_side_ = -1.5f;             // the first column\'s metres from the line, + right\n',
+              '            bool safety_in_ = false, safety_gone_ = false; // ours: the safety car sent in, then gone\n')
+
+          import re
+          t = open(dc).read()
+          start = t.index('// Arranged during the start\'s countdown')
+          end = t.index('void Field::step(Session& session', start)
+          new = '''// Arranged during the start's countdown; on until the first car has done a lap and is back at the line.
+          // With a safety car (the last entry, ahead of pole) the formation's places are the
+          // participants' alone; the safety car is sent into the pits near the lap's end and
+          // is gone once the leader is back at the line.
+          void Field::formation_step() {
+              const size_t n = drivers_.size();
+              const float lap = lines_.lap();
+              if (!pace_.formation || n < 2 || !(lap > 0)) return;
+              const bool safety = pace_.safety_car && n >= 3;
+              const size_t cars = safety ? n - 1 : n, sc = n - 1;
+              if (!formation_armed_) {
+                  formation_armed_ = forming_ = true;
+                  form_s_.resize(n), form_at_.resize(n), form_order_.resize(cars), form_slot_.assign(n, -1);
+                  for (size_t i = 0; i < n; ++i) {
+                      const float s = course_s(i).host();
+                      form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s;
+                      if (i < cars) form_order_[i] = i;
+                  }
+                  std::stable_sort(form_order_.begin(), form_order_.end(), [&](size_t a, size_t b) { return form_at_[a] > form_at_[b]; });
+                  for (size_t k = 0; k < cars; ++k) form_slot_[form_order_[k]] = int(k);
+                  // The first two keep the sides they stand on.
+                  const ex::Car &a = session_->record(form_order_[0]), &b = session_->record(form_order_[1]);
+                  const float across = (a.pos.x.host() - b.pos.x.host()) * b.lat.x.host() + (a.pos.y.host() - b.pos.y.host()) * b.lat.y.host();
+                  form_side_ = across > 0 ? 1.5f : -1.5f;
+                  if (hold_count_ > 0) return;
+              }
+              if (!forming_ && !(safety && !safety_gone_)) return;
+              float front = -lap;
+              for (size_t i = 0; i < n; ++i) {
+                  const float s = course_s(i).host();
+                  float moved = s - form_s_[i];
+                  if (moved < -lap * 0.5f) moved += lap;
+                  else if (moved > lap * 0.5f) moved -= lap;
+                  form_s_[i] = s, form_at_[i] += moved;
+                  if (i < cars) front = std::max(front, form_at_[i]);
+              }
+              if (safety && !safety_gone_) {
+                  // SC in: down the pit lane in the lap's last stretch, then gone as the
+                  // leader takes the line (in the pits by then; if a course's pit entry
+                  // cannot be taken, gone all the same rather than blocking the start).
+                  if (!safety_in_ && front >= lap - 400.0f && pit_enter(sc)) safety_in_ = true;
+                  if (front >= lap - 5.0f) safety_gone_ = true;
+              }
+              if (front >= lap) forming_ = false;
+          }
+
+          // Each car's pedals to hold its place: rows 9.5 m apart, the second column half a car behind the first; the
+          // first car at 70 km/h so the others (at most 80) can close up. The safety car leads
+          // at 70, slows in the pit lane, and is held stopped once it is gone.
+          void Field::formation_drive(Driver& d, race::CarInput& in) {
+              const size_t i = d.car;
+              if (i >= form_slot_.size()) return;
+              const bool sc = pace_.safety_car && i + 1 == drivers_.size();
+              if (sc && safety_gone_) {
+                  in.throttle = 0, in.brake = 1, in.reverse = false;
+                  d.applied_throttle = 0;
+                  return;
+              }
+              if (!forming_) return;
+              if (d.state != 0) { // (getting out of trouble: its driver's way, gently)
+                  in.throttle = std::min(in.throttle, 0.4f);
+                  return;
+              }
+              const int slot = form_slot_[i];
+              const float speed = session_->record(i).speed.host();
+              float want = 70 / 3.6f;
+              if (sc) {
+                  if (safety_in_) want = 60 / 3.6f; // down the pit lane
+              } else if (slot == 0 && pace_.safety_car && !safety_in_) {
+                  const size_t lead = drivers_.size() - 1;
+                  const float err = form_at_[lead] - 9.5f - form_at_[i];
+                  want = std::clamp(session_->record(lead).speed.host() + 0.5f * err, 0.0f, 80 / 3.6f);
+              } else if (slot > 0) {
+                  const size_t first = form_order_[0];
+                  const float err = form_at_[first] - (float(slot / 2) * 9.5f + float(slot % 2) * 2.25f) - form_at_[i];
+                  want = std::clamp(session_->record(first).speed.host() + 0.5f * err, 0.0f, 80 / 3.6f);
+              }
+              if (slot >= 2) { // (never into the car ahead in its column)
+                  const size_t ahead = form_order_[size_t(slot - 2)];
+                  if (form_at_[ahead] - form_at_[i] - 4.5f < 2.5f) want = std::min(want, std::max(0.0f, session_->record(ahead).speed.host() - 1.0f));
+              }
+              want = std::min(want, std::max(std::min(d.v_cur.host(), d.v_next.host()), 8.0f)); // (the corners' speeds)
+              const float dv = want - speed;
+              float throttle = std::clamp(0.22f + 0.22f * dv, 0.0f, 0.7f);
+              float brake = dv < -1.0f ? std::clamp((-dv - 1.0f) * 0.15f, 0.0f, 0.8f) : 0.0f;
+              if (want < 0.5f) brake = std::max(brake, 0.4f);
+              if (brake > 0) throttle = 0;
+              in.throttle = throttle, in.brake = brake, in.reverse = false;
+              d.applied_throttle = throttle;
+          }
+
+          '''
+          open(dc, 'w').write(t[:start] + new + t[end:])
+          # The safety car stays held stopped after the formation ends; it is not pulled
+          # back onto the main line, and it keeps the line's middle, not a column.
+          sub(dc, 'if (forming_ && hold_count_ == 0) formation_drive(d, in);',
+              'if ((forming_ || safety_gone_) && hold_count_ == 0) formation_drive(d, in);')
+          sub(dc, 'if (forming_ && d.state == 0 && d.line != CourseLines::kMain) request_line(d, CourseLines::kMain, true);',
+              'if (forming_ && d.state == 0 && d.line != CourseLines::kMain && !(pace_.safety_car && safety_in_ && d.car + 1 == drivers_.size())) request_line(d, CourseLines::kMain, true);')
+          sub(dc, 'if (forming_ && d.state == 0 && d.car < form_slot_.size()) { // its column, in place of the racing offset',
+              'if (forming_ && d.state == 0 && d.car < form_slot_.size() && form_slot_[d.car] >= 0) { // its column, in place of the racing offset')
+
+          # Gone means gone: not drawn, and no contact with the field it left in the pits.
+          after(wh, '    bool forming() const { return field_ && field_->forming(); }\n',
+              '    bool safety_gone() const { return field_ && field_->safety_gone(); }\n'
+              '    void hide_safety(size_t car, bool gone); // ours: the safety car drawn, or gone\n')
+          before(wc, 'void RaceWorld::set_equipment(size_t car, const sim::Equipment& eq) {',
+              'void RaceWorld::hide_safety(size_t car, bool gone) {\n'
+              '    set_car_alpha(car, gone ? 0.0f : 1.0f);\n'
+              '    if (gone && session_) session_->set_ghost(car, true);\n'
+              '}\n\n')
+
+          # The flow: the safety car is no part of the order, the places or the results,
+          # and its crossings count for nothing.
+          after(fh, '    bool formation = false; // the first lap is the formation lap\n',
+              '    int safety_car = -1; // ours: the safety car\'s entry, out of the order (-1 none)\n')
+          after(fc, '    for (size_t i = 0; i < order_.size(); ++i) order_[i] = i;\n',
+              '    if (setup_.safety_car >= 0 && size_t(setup_.safety_car) < order_.size())\n'
+              '        order_.erase(std::remove(order_.begin(), order_.end(), size_t(setup_.safety_car)), order_.end());\n')
+          sub(fc, 'void RaceFlow::cross(size_t i, float was, float now, Events& ev) {\n    using gt3r::ee::F;',
+              'void RaceFlow::cross(size_t i, float was, float now, Events& ev) {\n    if (int(i) == setup_.safety_car) return; // ours: its crossings count for nothing\n    using gt3r::ee::F;')
+          sub(fc, '    return std::all_of(cars_.begin(), cars_.end(), [](const CarRecord& r) { return r.finished; });',
+              '    for (size_t i = 0; i < cars_.size(); ++i)\n'
+              '        if (int(i) != setup_.safety_car && !cars_[i].finished) return false;\n'
+              '    return true;')
+
+          # The race: one more entry, the game's own R34 pace car (its roof bar lit), on
+          # pole with every participant a place behind where they stood. Ordinary offline
+          # races alone, through the formation lap's own gate; a full field of 32 has no
+          # room for it.
+          after(r, '    bool formation = false;    // ours: a formation lap first\n',
+              '    bool safety_car = false;   // ours: a safety car leads the formation\n')
+          after(r, '        ws.pace.formation = setup_.formation;\n',
+              '        setup_.safety_car = setup_.formation && app.video().safety_car && setup.cars < 32;\n'
+              '        ws.pace.safety_car = setup_.safety_car;\n')
+          before(r, '        if (setup.world_record) {',
+              '        if (setup_.safety_car && !ws.entries.empty()) {\n'
+              '            for (auto& e : ws.entries) e.grid_place += 1;\n'
+              '            WorldEntry sc;\n'
+              '            sc.label = "r34_gtr_v_gtcolor_pc_01"; // the game\'s pace car, its light bar lit\n'
+              '            sc.paint = 0, sc.grid_place = 0;\n'
+              '            sc.wheel_aid = app.db() && !app.db()->prologue();\n'
+              '            ws.entries.push_back(sc);\n'
+              '        }\n')
+          sub(r, '        inputs_.resize(size_t(setup.cars));', '        inputs_.resize(world_->car_count());')
+          after(r, '        fs.formation = setup_.formation;\n',
+              '        fs.safety_car = setup_.safety_car ? int(world_->car_count()) - 1 : -1;\n')
+          sub(r, '        board_.begin(world_->car_count(), flow_.setup().player, result_words_, flow_.setup().limit_ms > 0);',
+              '        board_.begin(world_->car_count() - (setup_.safety_car ? 1 : 0), flow_.setup().player, result_words_, flow_.setup().limit_ms > 0);')
+          # Not in the leaderboard, and no numbered pin on the map.
+          sub(r, 'order.push_back({upto(run_dist_[i]).back(), i});',
+              'if (!(setup_.safety_car && i + 1 == run_dist_.size())) order.push_back({upto(run_dist_[i]).back(), i});')
+          sub(r, '''                    for (size_t i = 0; i < cars.size(); ++i) {
+                          const int place = int(flow.place(i));''',
+              '''                    for (size_t i = 0; i < cars.size(); ++i) {
+                          if (setup_.safety_car && i + 1 == cars.size()) continue; // no pin for the safety car
+                          const int place = int(flow.place(i));''')
+
+          # The display and the engineer: SAFETY CAR while it leads, gone once it is in.
+          after(h, 'bool formation = false; //', ' bool safety_car = false; //')
+          sub(c, 'text(small, x + 205.5f, y + 13, black, "FORMATION", kCentered);',
+              'text(small, x + 205.5f, y + 13, black, s.safety_car ? "SAFETY CAR" : "FORMATION", kCentered);')
+          sub(r, '        h.formation = !replaying_ && !menu_scene_ && world_->forming();',
+              '        h.formation = !replaying_ && !menu_scene_ && world_->forming();\n'
+              '        h.safety_car = h.formation && setup_.safety_car && !world_->safety_gone();\n'
+              '        if (setup_.safety_car) world_->hide_safety(world_->car_count() - 1, world_->safety_gone());')
+          sub(r, 'spotter_say("+Formation lap. Hold your position.");',
+              'spotter_say(setup_.safety_car ? "+Safety car formation. Hold your position." : "+Formation lap. Hold your position.");')
+          sub(r, 'spotter_say("+Green, green, green!");',
+              'spotter_say(setup_.safety_car ? "+Safety car in. Green, green, green!" : "+Green, green, green!");')
+          SAFETYCAR
+      - name: Difficulty AI di custom race (Normal/Hard/Very Hard/Legend)
+        run: |
+          python3 <<'DIFFICULTY'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+
+          q = 'src/gt4r/app/screen_quick_race.cpp'
+          gh = 'src/gt4r/menu/game.h'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The custom race keeps its difficulty (config.ini [quickrace_custom] and saved
+          # races: difficulty, 0 = Normal, 1 = Hard, 2 = Very Hard, 3 = Legend).
+          after(q, '    int tire = -1; // ours: -1 = Auto, else 0..12 (Comfort N1 .. Racing R5, Dirt, Snow)\n',
+              '    int difficulty = 0; // ours: 0 Normal, 1 Hard, 2 Very Hard, 3 Legend\n')
+          after(q, '        if (const std::string v = get("tire"); !v.empty()) tire = std::clamp(std::atoi(v.c_str()), -1, 12);\n',
+              '        difficulty = 0;\n'
+              '        if (const std::string v = get("difficulty"); !v.empty()) difficulty = std::clamp(std::atoi(v.c_str()), 0, 3);\n')
+          after(q, '        cfg.set(section, "tire", std::to_string(tire));\n',
+              '        cfg.set(section, "difficulty", std::to_string(difficulty));\n')
+
+          # The choice on the custom race page, under Tires.
+          after(q, '                 [this](size_t i) { custom_.tire = int(i) - 1, keep_custom(); });\n',
+              '        r.choice("AI difficulty", {"Normal", "Hard", "Very Hard", "Legend"},\n'
+              '                 size_t(std::clamp(custom_.difficulty, 0, 3)),\n'
+              '                 [this](size_t i) { custom_.difficulty = int(i), keep_custom(); });\n')
+
+          # Hand it to the race request at the start, like the tire follow flag.
+          after(gh, '    bool custom_tire_follow = false; // ours: a custom race; the AI follows the player\'s tires\n',
+              '    int custom_difficulty = 0; // ours: a custom race AI difficulty, 0 Normal .. 3 Legend\n')
+          after(q, '            q.custom_tire_follow = true;\n',
+              '            q.custom_difficulty = std::clamp(custom_.difficulty, 0, 3);\n')
+
+          # Into the race setup, then onto the computer drivers' own percents: corner
+          # speed and braking raised step by step (braking later, not harder into the
+          # wall), throttle opened fully. Normal leaves the event's percents untouched.
+          # Only a custom race sets it, so other races keep their own difficulty.
+          after(r, '    bool safety_car = false;   // ours: a safety car leads the formation\n',
+              '    int ai_difficulty = 0;     // ours: custom race AI difficulty, 0 Normal .. 3 Legend\n')
+          import re
+          t = open(r).read()
+          m = re.search(r'^([ \t]*)Setup run = setup_;\n', t, re.M)
+          assert m, 'Setup run line not found'
+          ind = m.group(1)
+          more = ind + 'setup_.ai_difficulty = menus_ ? std::clamp(menus_->game().race.custom_difficulty, 0, 3) : 0;\n'
+          open(r, 'w').write(t[:m.start()] + more + t[m.start():])
+          after(r, '        ws.pace.random_spread = setup.conductor == race::Conductor::Other;\n',
+              '        if (setup_.ai_difficulty > 0) { // ours: custom race AI difficulty\n'
+              '            const int corner_pct[4] = {100, 103, 106, 109};\n'
+              '            const int brake_pct[4] = {100, 110, 120, 132};\n'
+              '            const int lvl = std::clamp(setup_.ai_difficulty, 0, 3);\n'
+              '            for (size_t k = 0; k < 4; ++k) {\n'
+              '                const int corner = ws.pace.corner[k] ? ws.pace.corner[k] : 100;\n'
+              '                const int brake = ws.pace.brake[k] ? ws.pace.brake[k] : 100;\n'
+              '                ws.pace.corner[k] = u8(std::clamp(corner * corner_pct[lvl] / 100, 1, 200));\n'
+              '                ws.pace.brake[k] = u8(std::clamp(brake * brake_pct[lvl] / 100, 1, 220));\n'
+              '                ws.pace.throttle[k] = 100;\n'
+              '            }\n'
+              '        }\n')
+          DIFFICULTY
+      - name: Sisa waktu endurance di leaderboard
+        run: |
+          python3 <<'SISAWAKTU'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          h = 'src/gt4r/app/race_hud.h'
+          c = 'src/gt4r/app/race_hud.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          sub(h, '    s64 total_ms = -1;', '    s64 left_ms = -1; // ours: time left in a timed race (-1: not timed)\n    s64 total_ms = -1;')
+
+          sub(r, '        h.help = bspec_help_;\n', '''        h.help = bspec_help_;
+                  h.left_ms = flow.setup().limit_ms > 0 ? std::clamp<s64>(flow.setup().limit_ms - flow.time_ms(), 0, flow.setup().limit_ms) : -1;
+          ''')
+
+          # The box at the top of the leaderboard: the time left in place of the time run.
+          sub(c, 'std::snprintf(b, sizeof b, "RACE %d:%02d", int(total / 60000), int(total / 1000 % 60));',
+              '''std::snprintf(b, sizeof b, "RACE %d:%02d", int(total / 60000), int(total / 1000 % 60));
+                  if (s.left_ms >= 0) {
+                      const int sec = int((s.left_ms + 999) / 1000);
+                      if (sec <= 0) std::snprintf(b, sizeof b, "TIME UP");
+                      else if (sec >= 3600) std::snprintf(b, sizeof b, "LEFT %d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+                      else std::snprintf(b, sizeof b, "LEFT %d:%02d", sec / 60, sec % 60);
+                  }''')
+          sub(c, 'const bool final_lap = s.laps > 1 && s.lap >= s.laps;', 'const bool final_lap = (s.laps > 1 && s.lap >= s.laps) || s.left_ms == 0;')
+          SISAWAKTU
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
