@@ -1910,11 +1910,12 @@ jobs:
               '    bool safety_gone() const { return safety_gone_; }\n')
           # The form_side_ line was written by the formation step inside a triple-quoted
           # block, so its indent in drivers.h is 4 spaces, not the 12 it looks like in
-          # this file (the YAML block dedents it). Match the line loosely, whatever its
-          # indent or comment spacing, and put the safety flags right after it.
+          # this file (the YAML block dedents it), and its value is the narrowed column
+          # offset, not the old -1.5. Match the line loosely, whatever its indent,
+          # value or comment spacing, and put the safety flags right after it.
           import re
           t = open(dh).read()
-          m = re.search(r'^([ \t]*)float form_side_ = -1\.5f;.*\n', t, re.M)
+          m = re.search(r'^([ \t]*)float form_side_ = -?[0-9.]+f;.*\n', t, re.M)
           assert m, 'form_side_ line not found in drivers.h'
           if 'safety_in_' not in t:
               open(dh, 'w').write(t[:m.end()] + m.group(1) +
@@ -2319,11 +2320,16 @@ jobs:
 
           c = 'src/gt4r/app/race_hud.cpp'
           # Timed (endurance) race: no LAP counter at the top of the leaderboard,
-          # only the time left. Lap times and best lap stay.
-          sub(c, """                  if (!s.no_lap) {
-                      std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);""",
-              """                  if (!s.no_lap && s.left_ms < 0) {
-                      std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);""")
+          # only the time left. Lap times and best lap stay. Match loosely: the
+          # leaderboard block's indent in race_hud.cpp is not what it looks like
+          # in this file (the YAML block dedents the HUD step's triple-quoted text).
+          import re
+          t = open(c).read()
+          m = re.search(r'^([ \t]*)if \(!s\.no_lap\) \{\n([ \t]*)std::snprintf\(b, sizeof b, s\.laps > 0 \? "LAP \%d/\%d" : "LAP \%d", s\.lap, s\.laps\);', t, re.M)
+          assert m, 'LAP counter not found in race_hud.cpp'
+          if 's.left_ms < 0' not in t:
+              open(c, 'w').write(t[:m.start()] + m.group(1) + 'if (!s.no_lap && s.left_ms < 0) {\n' + m.group(2) +
+                  'std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);' + t[m.end():])
           NOLAP
       - name: Pagi-siang-malam per 5 lap (semua track, termasuk mod map)
         run: |
