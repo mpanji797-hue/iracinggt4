@@ -2331,101 +2331,76 @@ jobs:
               open(c, 'w').write(t[:m.start()] + m.group(1) + 'if (!s.no_lap && s.left_ms < 0) {\n' + m.group(2) +
                   'std::snprintf(b, sizeof b, s.laps > 0 ? "LAP %d/%d" : "LAP %d", s.lap, s.laps);' + t[m.end():])
           NOLAP
-      - name: Pagi-siang-malam v3 per 5 lap (semua track, termasuk mod map)
+      - name: Pagi-siang-malam per 5 lap (semua track, termasuk mod map)
         run: |
-          python3 <<'PAGIV3'
+          python3 <<'PAGIMALAM'
           import re
-          def subre(f, pat, repl, what, required=True):
+          def sub(f, old, new):
               t = open(f).read()
-              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
-              if required:
-                  assert n == 1, (f, what, n)
-              open(f, 'w').write(t2)
-              return n
+              if t.count(old) != 1:
+                  pat = r'^[ \t]*' + re.escape(old.strip()) + r'[ \t]*$'
+                  t2, n = re.subn(pat, lambda m: new.strip(), t, count=1, flags=re.M)
+                  assert n == 1, (f, old, t.count(old))
+                  open(f, 'w').write(t2); return
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
 
           wh = 'src/gt4r/app/race_world.h'
           wc = 'src/gt4r/app/race_world.cpp'
           r = 'src/gt4r/app/screen_race.cpp'
 
-          # Morning, day, night by lap, v3: the game's own time of day, not a
-          # dark overlay. Laps 1-5 morning, 6-10 day, 11-15 night, repeats,
-          # 30 second fade, lamps on at night. Every course, stock or mod.
-          # The lap clock is armed in restart_world(), a point that always
-          # exists, instead of after the tod_.configure/course_can lines:
-          # those lines' exact form in the build source is not the v3 zip's
-          # (both searches found 0 and stopped the build twice). Arming
-          # there also keeps a time chosen in the menu winning: then tod_
-          # is already active (or the hour option is set, if course_can
-          # disabled it), so the lap clock stays off.
-          # The time-of-day member may carry another name in this source:
-          # find it and alias it as tod_ for everything after.
-          th = open(wh).read()
-          m = re.search(r'^([ \t]*)race::TimeOfDay\s+(\w+)\s*;[ \t]*$', th, re.M)
-          assert m, 'race::TimeOfDay member not found in race_world.h'
-          ind, member = m.group(1), m.group(2)
-          alias = '' if member == 'tod_' else '\n' + ind + 'race::TimeOfDay& tod_ = ' + member + '; // ours v3: alias'
-          th = th[:m.end()] + alias + '\n' + ind + 'bool lap_tod_ = false;    // ours v3: the hour follows the laps\n' + ind + 'double lap_progress_ = 0; // furthest lap * 1000 + seconds\n' + ind + 'float lap_hour_ = 7.5f;' + th[m.end():]
-          open(wh, 'w').write(th)
-          # day_look declaration, whatever form it has; if there is none,
-          # declare both right after the tod_ members above.
-          n = subre(wh, r'^([ \t]*)race::TodLook day_look\(\) const[^\n]*$',
-                    lambda m: m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
-                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
-                    'day_look declaration', required=False)
-          if not n:
-              n = subre(wh, r'^([ \t]*)(?:bool night\(\) const[^\n]*|const race::TimeOfDay& time_of_day\(\) const[^\n]*)$',
-                    lambda m: m.group(0) + '\n' + m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
-                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
-                    'day_look declaration fallback', required=False)
-          if not n:
-              subre(wh, r'^([ \t]*)float lap_hour_ = 7\.5f;[ \t]*$',
-                    lambda m: m.group(0) + '\n' + m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
-                              'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
-                    'day_look declaration fallback')
-          subre(wc, r'^([ \t]*)o\.night_body = [^;]*;[ \t]*$',
-                lambda m: m.group(1) + 'o.night_body = tod_.moving() || lap_tod_;', 'night_body line', required=False)
-          subre(wc, r'^void RaceWorld::restart_world\(\)\s*\{',
-                'race::TodLook RaceWorld::day_look() const {\n'
-                '    if (!lap_tod_) return tod_.look(weather_seconds());\n'
-                '    race::TodLook l = race::TimeOfDay::at(lap_hour_);\n'
-                '    const float n = l.sun <= 0 ? l.lamps : 0.0f; // night darker and bluer\n'
-                '    constexpr float kScenery[3] = {0.65f, 0.75f, 0.90f}, kSky[3] = {0.75f, 0.85f, 1.0f};\n'
-                '    for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kScenery[c] - 1) * n, l.sky[c] *= 1 + (kSky[c] - 1) * n;\n'
-                '    return l;\n'
-                '}\n\n'
-                'void RaceWorld::set_lap_time(int lap, double lap_seconds) {\n'
-                '    if (!lap_tod_) return;\n'
-                '    constexpr int kLapsPerPhase = 5;\n'
-                '    constexpr float kHour[3] = {7.5f, 12.0f, 23.0f}; // pagi, siang, malam\n'
-                '    constexpr double kFade = 30.0;\n'
-                '    lap_progress_ = std::max(lap_progress_, double(std::max(lap, 1) - 1) * 1000.0 + std::clamp(lap_seconds, 0.0, kFade));\n'
-                '    const int done = int(lap_progress_ / 1000.0);\n'
-                '    const int index = done / kLapsPerPhase;\n'
-                '    float from = kHour[index == 0 ? 0 : (index - 1) % 3], to = kHour[index % 3];\n'
-                '    if (to < from) to += 24.0f;\n'
-                '    const float t = done % kLapsPerPhase == 0 ? float((lap_progress_ - done * 1000.0) / kFade) : 1.0f;\n'
-                '    lap_hour_ = from + (to - from) * t;\n'
-                '}\n\n'
-                'void RaceWorld::restart_world() {', 'restart_world')
-          subre(wc, r'^(void RaceWorld::restart_world\(\) \{)[ \t]*$',
-                lambda m: m.group(1) + '\n    lap_progress_ = 0, lap_hour_ = 7.5f;\n'
-                          '    if (!lap_tod_ && !tod_.active() && setup_.laps != 1 &&\n'
-                          '        setup_.options.find(race::TimeOfDay::kHourOption) == setup_.options.end())\n'
-                          '        lap_tod_ = true, tod_.configure(7.5f, 0); // ours v3: by laps, every course',
-                'restart_world body')
-          subre(wc, r'^([ \t]*)if \(tod_\.moving\(\)\)\s*\{?\s*\n[ \t]*for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\([^;]*\);[ \t]*(\n[ \t]*\})?[ \t]*$',
-                lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_)\n' + m.group(1) + '    ' +
-                          'for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));',
-                'light_lamps loop', required=False)
-          n = subre(r, r'^([ \t]*)h\.lap = [^\n]*;[ \t]*$',
-                    lambda m: m.group(0) + '\n' + m.group(1) +
-                              'world_->set_lap_time(h.lap, double(flow.lap_ms(target)) / 1000.0);',
-                    'h.lap line', required=False)
-          if not n:
-              subre(r, r'^([ \t]*)h\.time = double\(flow\.time_ms\(\)\) / 1000;[ \t]*$',
-                    lambda m: m.group(1) + 'world_->set_lap_time(flow.lap_shown(target), double(flow.lap_ms(target)) / 1000.0);\n' + m.group(0),
-                    'h.time line fallback')
-          PAGIV3
+          # Morning, day, night by lap, from the supplied test mod: laps 1-5
+          # morning, 6-10 day, 11-15 night, then it repeats, with a 30 second
+          # fade at each change. Every course, stock or mod: no course-name
+          # check, so a mod map label works the same. The sky is not replaced.
+          after(wh, '    float weather_flash() const;\n',
+              '    // Morning, day, night by lap (every course, mod maps too): called each frame with the shown car lap.\n'
+              '    void set_lap_night(int lap, int laps, double lap_seconds);\n')
+          sub(wh, 'private:\n    std::optional<std::array<gt3r::ee::F, 11>> hand_speeds_;',
+              'private:\n'
+              '    float lap_dark_ = 0;      // 0 full daylight .. 1 black\n'
+              '    bool lap_lights_ = false; // night: every car lamps on\n'
+              '    std::optional<std::array<gt3r::ee::F, 11>> hand_speeds_;')
+
+          after(wc, 'double RaceWorld::weather_seconds() const { return double(impl_->weather_steps) * (setup_.rate.fifty() ? 1.0 / 50 : 1.0 / 60); }\n',
+              '\n'
+              'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {\n'
+              '    lap_dark_ = 0;\n'
+              '    lap_lights_ = false;\n'
+              '    if (laps < 2) return; // every course, stock or mod; endurance passes a large lap count\n'
+              '    constexpr int kLapsPerPhase = 5;                 // laps per phase\n'
+              '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n'
+              '    constexpr double kFadeSeconds = 30.0;\n'
+              '    const int done = std::max(lap, 1) - 1;\n'
+              '    const int index = done / kLapsPerPhase; // 1-5 morning, 6-10 day, 11-15 night, repeats\n'
+              '    const int phase = index % 3;\n'
+              '    const float from = index == 0 ? kDark[0] : kDark[(index - 1) % 3];\n'
+              '    const float t = done % kLapsPerPhase == 0 ? float(std::clamp(lap_seconds / kFadeSeconds, 0.0, 1.0)) : 1.0f;\n'
+              '    lap_dark_ = from + (kDark[phase] - from) * t;\n'
+              '    lap_lights_ = phase == 2; // car lamps on as night begins\n'
+              '}\n')
+
+          # No sun glare at night.
+          sub(wc, '    m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));',
+              '    if (lap_dark_ < 0.5f) // no sun glare at night\n'
+              '        m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));')
+          # Lamp glows for every car at night, not only cars with lamps already on.
+          sub(wc, 'if (int(i) == hidden || car_visuals_[i]->lamp_level() == 0) continue;',
+              'if (int(i) == hidden || (car_visuals_[i]->lamp_level() == 0 && !lap_lights_)) continue;')
+          # The darkness overlay, over a mod course weather darkness when both apply.
+          sub(wc, '    if (m.weather_on()) {\n        gt3r::render::ScreenBatch w;\n        w.rect = rect;\n        gt3r::race::add_weather_overlay(w, m.weather.darkness, weather_flash());',
+              '    if (m.weather_on() || lap_dark_ > 0) {\n'
+              '        gt3r::render::ScreenBatch w;\n'
+              '        w.rect = rect;\n'
+              '        const float dark = m.weather_on() ? m.weather.darkness : 0.0f;\n'
+              '        gt3r::race::add_weather_overlay(w, std::max(dark, lap_dark_), weather_flash());')
+          sub(wc, 'car.lamps_on = car_visuals_[i]->lamp_level() > 0;',
+              'car.lamps_on = i == 0 && lamps_override_ >= 0 ? lamps_override_ != 0 : car_visuals_[i]->lamp_level() > 0 || lap_lights_;')
+
+          # Called each frame with the shown car lap.
+          after(r, '        h.lap = flow.lap_shown(target), h.laps = setup_.laps;\n',
+              '        world_->set_lap_night(h.lap, setup_.endurance_hours > 0 ? 999 : h.laps, double(flow.lap_ms(target)) / 1000.0);\n')
+          PAGIMALAM
       - name: Perbaikan safety car pit, endurance suspend, final lap, lap counter
         run: |
           python3 <<'BUGFIX'
@@ -2555,15 +2530,15 @@ jobs:
           # The player's lamps by hand: an override over the course/clock
           # automatic state, toggled by the button. AI and the pace car keep
           # following pagi-siang-malam as before.
-          subre(wh, r'^([ \t]*)void set_lap_time\(int lap, double lap_seconds\); // ours v3: pagi-siang-malam by lap[ \t]*$',
+          subre(wh, r'^([ \t]*)void set_lap_night\(int lap, int laps, double lap_seconds\);[ \t]*$',
                 lambda m: m.group(0) + '\n' + m.group(1) + 'bool player_lamps_on() const { // ours: the LAMP button state\n'
-                          + m.group(1) + '    return lamps_override_ >= 0 ? lamps_override_ != 0 : tod_.active() ? race::TimeOfDay::lamps_on(day_look()) : night_;\n'
+                          + m.group(1) + '    return lamps_override_ >= 0 ? lamps_override_ != 0 : lap_lights_ || night_;\n'
                           + m.group(1) + '}\n'
                           + m.group(1) + 'void toggle_player_lamps() { lamps_override_ = player_lamps_on() ? 0 : 1; }',
                 'set_lap_time declaration')
-          subre(wh, r'^([ \t]*)float lap_hour_ = 7\.5f;[ \t]*$',
+          subre(wh, r'^([ \t]*)bool lap_lights_ = false;[^\n]*$',
                 lambda m: m.group(0) + '\n' + m.group(1) +
-                          'int lamps_override_ = -1; // ours: -1 automatic, 0 off, 1 on (player car)', 'lap_hour member')
+                          'int lamps_override_ = -1; // ours: -1 automatic, 0 off, 1 on (player car)', 'lap_lights member')
           # Both lit and unlit bodies always built, so the button works in
           # a plain daytime race too, not only under the lap clock.
           t = open(wc).read()
