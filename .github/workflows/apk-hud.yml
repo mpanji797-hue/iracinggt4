@@ -1789,7 +1789,7 @@ jobs:
           before(wc, "            // The computer drivers: every car but the player's (his too when he watches).\n",
               '            if (setup_.ai_pitstop) {\n'
               '                u8 rule_block[0x80] = {};\n'
-              '                const u8 wear[9] = {12, 40, 12, 2, 5, 6, 0, 8, 5}; // strong, longer: medium about 10 laps, soft shorter, hard longer (each compound's own wear rate)\n'
+              '                const u8 wear[9] = {12, 40, 12, 2, 5, 6, 0, 8, 5}; // strong, longer: medium about 10 laps, soft shorter, hard longer (each compound has its own wear rate)\n'
               '                for (int k = 0; k < 9; ++k) rule_block[0x2C + k] = wear[k];\n'
               '                session_->set_wear_rules(rule_block, true, program);\n'
               '            }\n')
