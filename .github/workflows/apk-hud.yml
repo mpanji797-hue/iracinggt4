@@ -2763,6 +2763,75 @@ jobs:
           sub(r, 'if (pace != 0 && h.pit_command && !pit) spotter_say("Box, box. Pit this lap.");',
               'if (engineer_on && pace != 0 && h.pit_command && !pit) spotter_say("Box, box. Pit this lap.");')
           VOICE
+      - name: Safety car custom race penuh, tombol LAMP berfungsi
+        run: |
+          python3 <<'SCLAMP'
+          import re
+          def sub(f, old, new):
+              t=open(f).read(); assert t.count(old)==1,(f,old,t.count(old)); open(f,'w').write(t.replace(old,new))
+          r='src/gt4r/app/screen_race.cpp'; wc='src/gt4r/app/race_world.cpp'
+          # Custom race can fill all 32 places; safety car was gated setup.cars<32, so it never
+          # appeared there. Allow it: at a full grid the last opponent gives its place to the
+          # pace car (31 participants + safety), total entries stays within the 32-car limit.
+          sub(r,'setup_.safety_car = setup_.formation && app.video().safety_car && setup.cars < 32;',
+                'setup_.safety_car = setup_.formation && app.video().safety_car; // ours: custom race too, even a full grid')
+          sub(r,'            for (auto& e : ws.entries) e.grid_place += 1;',
+                '            if (ws.entries.size() >= 32) ws.entries.pop_back(); // ours: full custom grid, last opponent yields to the safety car\n'
+                '            for (auto& e : ws.entries) e.grid_place += 1;')
+          # LAMP did nothing by day: car visuals were built lamp_level 0 on a day course (only
+          # night courses / pace car lit), and the mod body was the day variant, so there were
+          # no lit lenses/glows for the override to show. Build every car lit-capable always;
+          # the glow loop below decides what actually shines (night phase or player override).
+          t=open(wc).read()
+          t2,n=re.subn(r'const int lamp_level = [^;]*;', 'const int lamp_level = night_ || entry->label == kPaceCar || &e == &setup.entries[0] ? 1 : 0; // ours: player lit-capable for LAMP by day', t, count=1)
+          assert n==1,'lamp_level line not found'; t=t2
+          t2,n=re.subn(r'race::mod_car_body\(\*app\.db\(\), entry->label, false, [^,]*, car_paint\.index\)',
+                       'race::mod_car_body(*app.db(), entry->label, false, 2, car_paint.index)', t, count=1)
+          assert n==1,'mod body variant not found'; t=t2
+          # Glow only when lamps are actually on: night phase for all, player override either way.
+          # (lamp_level is now always 1, so it can no longer be the gate.)
+          t2,n=re.subn(r'if \(int\(i\) == hidden \|\| car_alpha\(i\) <= 0 \|\| \(i == 0 && lamps_override_ == 0\) \|\| \(car_visuals_\[i\]->lamp_level\(\) == 0 && !lap_lights_ && !\(i == 0 && lamps_override_ == 1\)\)\) continue;',
+                       'if (int(i) == hidden || car_alpha(i) <= 0 || (i == 0 && lamps_override_ == 0) || (car_visuals_[i]->lamp_level() == 0 && !lap_lights_ && !(i == 0 && lamps_override_ == 1))) continue; // ours: glow follows night phase / LAMP override', t, count=1)
+          assert n==1,'lamp glow gate not found'; t=t2
+          # Headlamp pool on the road for the player override by day too.
+          t=t.replace('sh.headlamps = night_ ? env.headlamp_pool : 0.0f;','sh.headlamps = env.headlamp_pool; // ours: LAMP pool by day too')
+          open(wc,'w').write(t)
+          SCLAMP
+      - name: Tyre wear tetap on setelah suspend/resume
+        run: |
+          python3 <<'WEARSUSPEND'
+          import re
+          r = 'src/gt4r/app/screen_race.cpp'
+          t = open(r).read()
+          # A resumed race is rebuilt from the checkpoint shell with
+          # start = None (no new race start is applied), so the old
+          # ai_pitstop gate (skip == 0 and start != None) switched tyre/
+          # fuel wear off on every resume: HUD wear gone, no AI pit stops.
+          # Drop only those two start markers; every real exclusion
+          # (qualify, online, shown/demo, world record, prologue, and the
+          # license/mission/time-trial/practice sequences) stays, and
+          # replay/race_view/empty sequences are excluded explicitly so
+          # a replay does not gain wear it never had. The version
+          # (Strong/Medium) still comes from Options, as at race start.
+          pat = (r'setup_\.ai_pitstop = app\.video\(\)\.ai_pitstop && !setup\.qualify && !setup\.online && !setup\.shown_race && !setup\.demo_run &&\s*'
+                 r'!setup\.world_record && setup\.skip == 0 && setup\.cars > 1 &&\s*'
+                 r'setup\.start != race::StartType::None && !\(app\.db\(\) && app\.db\(\)->prologue\(\)\) &&\s*'
+                 r'setup\.sequence != "license" && setup\.sequence != "license_race" && setup\.sequence != "mission" &&\s*'
+                 r'setup\.sequence != "time_trial" && setup\.sequence != "freerun" && setup\.sequence != "practice" &&\s*'
+                 r'setup\.sequence != "photo_drive" && setup\.sequence != "split_battle" && setup\.sequence != "machinetest";')
+          repl = ('setup_.ai_pitstop = app.video().ai_pitstop && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&\n'
+                  '                                !setup.world_record && setup.cars > 1 &&\n'
+                  '                                !(app.db() && app.db()->prologue()) && !setup.sequence.empty() &&\n'
+                  '                                setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&\n'
+                  '                                setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&\n'
+                  '                                setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest" &&\n'
+                  '                                setup.sequence != "replay" && setup.sequence != "race_view"; // ours: wear survives suspend/resume\n'
+                  '        if (setup.start == race::StartType::None && setup_.laps == 0 && setup_.limit_seconds > 0 && setup_.endurance_hours == 0)\n'
+                  '            setup_.endurance_hours = std::clamp((setup_.limit_seconds + 3599) / 3600, 1, 24); // ours: resumed endurance keeps its hours for the pit clock')
+          t2, n = re.subn(pat, repl, t, count=1)
+          assert n == 1, 'ai_pitstop gate not found'
+          open(r, 'w').write(t2)
+          WEARSUSPEND
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
