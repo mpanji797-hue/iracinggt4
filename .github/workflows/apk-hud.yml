@@ -2334,12 +2334,12 @@ jobs:
       - name: Pagi-siang-malam v3 per 5 lap (semua track, termasuk mod map)
         run: |
           python3 <<'PAGIV3'
-          def sub(f, old, new):
+          import re
+          def subre(f, pat, repl, what):
               t = open(f).read()
-              assert t.count(old) == 1, (f, old, t.count(old))
-              open(f, 'w').write(t.replace(old, new))
-          def after(f, mark, more): sub(f, mark, mark + more)
-          def before(f, mark, more): sub(f, mark, more + mark)
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, what, n)
+              open(f, 'w').write(t2)
 
           wh = 'src/gt4r/app/race_world.h'
           wc = 'src/gt4r/app/race_world.cpp'
@@ -2349,48 +2349,74 @@ jobs:
           # dark overlay. Laps 1-5 morning, 6-10 day, 11-15 night, repeats,
           # 30 second fade, lamps on at night. Every course, stock or mod:
           # no course-name check and no course_can gate for the lap cycle
-          # (a time chosen in the menu still wins, as in v3).
-          sub(wc, '        if (tod_.active() && !race::TimeOfDay::course_can(setup.course, *course)) tod_.disable();\n',
-              '        lap_tod_ = !tod_.active() && setup.laps != 1; // ours v3: by laps, every course\n'
-              '        if (lap_tod_) tod_.configure(7.5f, 0);\n'
-              '        if (tod_.active() && !lap_tod_ && !race::TimeOfDay::course_can(setup.course, *course)) tod_.disable();\n')
-          sub(wc, '            o.night_body = tod_.moving();\n',
-              '            o.night_body = tod_.moving() || lap_tod_;\n')
-          before(wc, 'void RaceWorld::restart_world() {',
-              'race::TodLook RaceWorld::day_look() const {\n'
-              '    if (!lap_tod_) return tod_.look(weather_seconds());\n'
-              '    race::TodLook l = race::TimeOfDay::at(lap_hour_);\n'
-              '    const float n = l.sun <= 0 ? l.lamps : 0.0f; // night darker and bluer\n'
-              '    constexpr float kScenery[3] = {0.65f, 0.75f, 0.90f}, kSky[3] = {0.75f, 0.85f, 1.0f};\n'
-              '    for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kScenery[c] - 1) * n, l.sky[c] *= 1 + (kSky[c] - 1) * n;\n'
-              '    return l;\n'
-              '}\n\n'
-              'void RaceWorld::set_lap_time(int lap, double lap_seconds) {\n'
-              '    if (!lap_tod_) return;\n'
-              '    constexpr int kLapsPerPhase = 5;\n'
-              '    constexpr float kHour[3] = {7.5f, 12.0f, 23.0f}; // pagi, siang, malam\n'
-              '    constexpr double kFade = 30.0;\n'
-              '    lap_progress_ = std::max(lap_progress_, double(std::max(lap, 1) - 1) * 1000.0 + std::clamp(lap_seconds, 0.0, kFade));\n'
-              '    const int done = int(lap_progress_ / 1000.0);\n'
-              '    const int index = done / kLapsPerPhase;\n'
-              '    float from = kHour[index == 0 ? 0 : (index - 1) % 3], to = kHour[index % 3];\n'
-              '    if (to < from) to += 24.0f;\n'
-              '    const float t = done % kLapsPerPhase == 0 ? float((lap_progress_ - done * 1000.0) / kFade) : 1.0f;\n'
-              '    lap_hour_ = from + (to - from) * t;\n'
-              '}\n\n')
-          sub(wc, 'void RaceWorld::restart_world() {\n',
-              'void RaceWorld::restart_world() {\n    lap_progress_ = 0, lap_hour_ = 7.5f;\n')
-          sub(wc, '    if (tod_.moving())\n        for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));\n',
-              '    if (tod_.moving() || lap_tod_)\n        for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));\n')
-          sub(wh, '    race::TodLook day_look() const { return tod_.look(weather_seconds()); }\n',
-              '    race::TodLook day_look() const;\n'
-              '    void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap\n')
-          after(wh, '    race::TimeOfDay tod_;\n',
-              '    bool lap_tod_ = false;    // ours v3: the hour follows the laps\n'
-              '    double lap_progress_ = 0; // furthest lap * 1000 + seconds\n'
-              '    float lap_hour_ = 7.5f;\n')
-          after(r, '        h.lap = flow.lap_shown(target), h.laps = setup_.laps;\n',
-              '        world_->set_lap_time(h.lap, double(flow.lap_ms(target)) / 1000.0);\n')
+          # (a time chosen in the menu still wins, as in v3). Anchors match
+          # loosely: the course_can line's exact form in the build source is
+          # not the one in the v3 zip (that search found 0 and stopped the
+          # build), so any line carrying course_can + tod_.disable() is
+          # guarded in place, and if there is no such line the lap clock is
+          # armed right after tod_.configure(...) instead.
+          t = open(wc).read()
+          m = re.search(r'^([ \t]*)(.*course_can.*tod_\.disable\(\).*)$', t, re.M)
+          if m:
+              ind, gate = m.group(1), m.group(2)
+              guarded = re.sub(r'if\s*\(', 'if (!lap_tod_ && ', gate, count=1)
+              if guarded == gate:
+                  guarded = 'if (!lap_tod_) ' + gate
+              repl = (ind + 'lap_tod_ = !tod_.active() && setup.laps != 1; // ours v3: by laps, every course\n'
+                      + ind + 'if (lap_tod_) tod_.configure(7.5f, 0);\n'
+                      + ind + guarded)
+              t = t[:m.start()] + repl + t[m.end():]
+          else:
+              m = re.search(r'^([ \t]*)tod_\.configure\(.*kHourOption.*\);[ \t]*$', t, re.M)
+              assert m, 'tod_.configure line not found in race_world.cpp'
+              ind = m.group(1)
+              repl = (m.group(0) + '\n'
+                      + ind + 'lap_tod_ = !tod_.active() && setup.laps != 1; // ours v3: by laps, every course\n'
+                      + ind + 'if (lap_tod_) tod_.configure(7.5f, 0);')
+              t = t[:m.start()] + repl + t[m.end():]
+          open(wc, 'w').write(t)
+          subre(wc, r'^([ \t]*)o\.night_body = tod_\.moving\(\);[ \t]*$',
+                lambda m: m.group(1) + 'o.night_body = tod_.moving() || lap_tod_;', 'night_body line')
+          subre(wc, r'^void RaceWorld::restart_world\(\) \{',
+                'race::TodLook RaceWorld::day_look() const {\n'
+                '    if (!lap_tod_) return tod_.look(weather_seconds());\n'
+                '    race::TodLook l = race::TimeOfDay::at(lap_hour_);\n'
+                '    const float n = l.sun <= 0 ? l.lamps : 0.0f; // night darker and bluer\n'
+                '    constexpr float kScenery[3] = {0.65f, 0.75f, 0.90f}, kSky[3] = {0.75f, 0.85f, 1.0f};\n'
+                '    for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kScenery[c] - 1) * n, l.sky[c] *= 1 + (kSky[c] - 1) * n;\n'
+                '    return l;\n'
+                '}\n\n'
+                'void RaceWorld::set_lap_time(int lap, double lap_seconds) {\n'
+                '    if (!lap_tod_) return;\n'
+                '    constexpr int kLapsPerPhase = 5;\n'
+                '    constexpr float kHour[3] = {7.5f, 12.0f, 23.0f}; // pagi, siang, malam\n'
+                '    constexpr double kFade = 30.0;\n'
+                '    lap_progress_ = std::max(lap_progress_, double(std::max(lap, 1) - 1) * 1000.0 + std::clamp(lap_seconds, 0.0, kFade));\n'
+                '    const int done = int(lap_progress_ / 1000.0);\n'
+                '    const int index = done / kLapsPerPhase;\n'
+                '    float from = kHour[index == 0 ? 0 : (index - 1) % 3], to = kHour[index % 3];\n'
+                '    if (to < from) to += 24.0f;\n'
+                '    const float t = done % kLapsPerPhase == 0 ? float((lap_progress_ - done * 1000.0) / kFade) : 1.0f;\n'
+                '    lap_hour_ = from + (to - from) * t;\n'
+                '}\n\n'
+                'void RaceWorld::restart_world() {', 'restart_world')
+          subre(wc, r'^(void RaceWorld::restart_world\(\) \{)[ \t]*$',
+                lambda m: m.group(1) + '\n    lap_progress_ = 0, lap_hour_ = 7.5f;', 'restart_world body')
+          subre(wc, r'^([ \t]*)if \(tod_\.moving\(\)\)[ \t]*\n([ \t]*)for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\(race::TimeOfDay::lamps_on\(look\)\);',
+                lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_)\n' + m.group(2) +
+                          'for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));',
+                'light_lamps loop')
+          subre(wh, r'^([ \t]*)race::TodLook day_look\(\) const \{ return tod_\.look\(weather_seconds\(\)\); \}[ \t]*$',
+                lambda m: m.group(1) + 'race::TodLook day_look() const;\n' + m.group(1) +
+                          'void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap',
+                'day_look declaration')
+          subre(wh, r'^([ \t]*)race::TimeOfDay tod_;[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) + 'bool lap_tod_ = false;    // ours v3: the hour follows the laps\n'
+                          + m.group(1) + 'double lap_progress_ = 0; // furthest lap * 1000 + seconds\n'
+                          + m.group(1) + 'float lap_hour_ = 7.5f;', 'tod_ member')
+          subre(r, r'^([ \t]*)h\.lap = flow\.lap_shown\(target\), h\.laps = setup_\.laps;[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) +
+                          'world_->set_lap_time(h.lap, double(flow.lap_ms(target)) / 1000.0);', 'h.lap line')
           PAGIV3
       - name: Perbaikan safety car pit, endurance suspend, final lap, lap counter
         run: |
@@ -2411,11 +2437,15 @@ jobs:
           # 300 m before it by its own place, not 400 m before the line by
           # the leader's: on courses whose pit entry is earlier than that it
           # had already passed the entry and followed the track, then vanished.
-          sub(dc, '                if (!safety_in_ && front >= lap - 400.0f && pit_enter(sc)) safety_in_ = true;\n',
-              '                float entry = lap - 400.0f;\n'
-              '                for (const LinePoint& p : lines_.line(CourseLines::kPitLane))\n'
-              '                    if (p.pit && p.dist > lap * 0.5f) { entry = std::min(entry, p.dist); break; }\n'
-              '                if (!safety_in_ && form_at_[sc] >= entry - 300.0f && pit_enter(sc)) safety_in_ = true;\n')
+          t = open(dc).read()
+          m = re.search(r'^([ \t]*)if \(!safety_in_ && front >= lap - 400\.0f && pit_enter\(sc\)\) safety_in_ = true;[ \t]*$', t, re.M)
+          assert m, 'safety car SC-in line not found in drivers.cpp'
+          ind = m.group(1)
+          repl = (ind + 'float entry = lap - 400.0f;\n'
+                  + ind + 'for (const LinePoint& p : lines_.line(CourseLines::kPitLane))\n'
+                  + ind + '    if (p.pit && p.dist > lap * 0.5f) { entry = std::min(entry, p.dist); break; }\n'
+                  + ind + 'if (!safety_in_ && form_at_[sc] >= entry - 300.0f && pit_enter(sc)) safety_in_ = true;')
+          open(dc, 'w').write(t[:m.start()] + repl + t[m.end():])
 
           # Gone means gone: no shadow, no lamp glow, no flames, no body.
           # Alpha 0 alone left the shadow and the roof-bar glow behind.
@@ -2465,6 +2495,11 @@ jobs:
               assert t.count(old) == count, (f, old, t.count(old))
               open(f, 'w').write(t.replace(old, new))
           def after(f, mark, more): sub(f, mark, mark + more)
+          def subre(f, pat, repl, what):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, what, n)
+              open(f, 'w').write(t2)
 
           th = 'engine/gt3r/src/input/touch_controls.h'
           tc = 'engine/gt3r/src/input/touch_controls.cpp'
@@ -2477,61 +2512,70 @@ jobs:
           # A LAMP switch beside ghost/racing line: same placement system, so
           # Settings > Controls > Touch screen > Layout can move, size and
           # hide it (key drive.lights, saved in config.ini like the rest).
-          sub(th, '    Ghost, Line\n', '    Ghost, Line, Lights\n')
-          sub(th, '    bool ghost = false, line = false;\n    bool ghost_off = false, line_off = false;\n',
-              '    bool ghost = false, line = false, lights = false;\n    bool ghost_off = false, line_off = false, lights_off = false;\n')
-          sub(tc, '"drive.extra",   "drive.ghost", "drive.line",   "drive.look"};',
-              '"drive.extra",   "drive.ghost", "drive.line",   "drive.lights", "drive.look"};')
-          sub(tc, '        const float lowest = mB - 96 * s - br * kHitScale - below; // (two of them over the steering buttons)\n',
-              '        const int nsw = int(switches_.line) + int(switches_.ghost) + int(switches_.lights);\n'
-              '        const float lowest = mB - 96 * s - br * kHitScale - below * float(nsw > 0 ? nsw - 1 : 0);\n')
-          after(tc, '        if (switches_.ghost) add_switch(TouchAction::Ghost, "drive.ghost", switches_.ghost_off);\n',
-              '        if (switches_.lights) add_switch(TouchAction::Lights, "drive.lights", switches_.lights_off);\n')
-          sub(tc, '        if ((w.action == TouchAction::Ghost || w.action == TouchAction::Line) && b.y + b.h / 2 < H / 2) continue;\n',
-              '        if ((w.action == TouchAction::Ghost || w.action == TouchAction::Line || w.action == TouchAction::Lights) && b.y + b.h / 2 < H / 2) continue;\n')
-          sub(ov, '            if (w.action == TouchAction::Ghost || w.action == TouchAction::Line) { // ours: gray while it is hidden\n',
-              '            if (w.action == TouchAction::Ghost || w.action == TouchAction::Line || w.action == TouchAction::Lights) { // ours: gray while it is hidden\n')
-          sub(ov, '                if (w.action == TouchAction::Ghost) s.ghost(col);\n                else s.line(col);\n',
-              '                if (w.action == TouchAction::Ghost) s.ghost(col);\n'
-              '                else if (w.action == TouchAction::Line) s.line(col);\n'
-              '                else label(ui, w.x, w.y, "LAMP", c);\n')
-          sub(ed, '    {"drive.ghost", "Ghost"},         {"drive.line", "Racing line"},    {"drive.look", "Look back"},\n',
-              '    {"drive.ghost", "Ghost"},         {"drive.line", "Racing line"},    {"drive.look", "Look back"},\n'
-              '    {"drive.lights", "Headlights"},\n')
-          sub(ed, '        ctl_.set_switches({.ghost = true, .line = true}); // (shown here whatever the run has)\n',
-              '        ctl_.set_switches({.ghost = true, .line = true, .lights = true}); // (shown here whatever the run has)\n')
+          subre(th, r'^([ \t]*)Ghost, Line[ \t]*$',
+                lambda m: m.group(1) + 'Ghost, Line, Lights', 'Ghost Line enum')
+          subre(th, r'^([ \t]*)bool ghost = false, line = false;[ \t]*\n[ \t]*bool ghost_off = false, line_off = false;[ \t]*$',
+                lambda m: m.group(1) + 'bool ghost = false, line = false, lights = false;\n' + m.group(1) +
+                          'bool ghost_off = false, line_off = false, lights_off = false;', 'switch bools')
+          subre(tc, r'"drive\.extra",\s*"drive\.ghost",\s*"drive\.line",\s*"drive\.look"\};',
+                '"drive.extra", "drive.ghost", "drive.line", "drive.lights", "drive.look"};', 'drive keys')
+          subre(tc, r'^([ \t]*)const float lowest = mB - 96 \* s - br \* kHitScale - below;.*$',
+                lambda m: m.group(1) + 'const int nsw = int(switches_.line) + int(switches_.ghost) + int(switches_.lights);\n'
+                          + m.group(1) + 'const float lowest = mB - 96 * s - br * kHitScale - below * float(nsw > 0 ? nsw - 1 : 0);',
+                'lowest switch row')
+          subre(tc, r'^([ \t]*)if \(switches_\.ghost\) add_switch\(TouchAction::Ghost, "drive\.ghost", switches_\.ghost_off\);[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) +
+                          'if (switches_.lights) add_switch(TouchAction::Lights, "drive.lights", switches_.lights_off);',
+                'add_switch ghost')
+          subre(tc, r'if \(\(w\.action == TouchAction::Ghost \|\| w\.action == TouchAction::Line\) && b\.y \+ b\.h / 2 < H / 2\) continue;',
+                'if ((w.action == TouchAction::Ghost || w.action == TouchAction::Line || w.action == TouchAction::Lights) && b.y + b.h / 2 < H / 2) continue;',
+                'switch hit test')
+          subre(ov, r'if \(w\.action == TouchAction::Ghost \|\| w\.action == TouchAction::Line\) \{ // ours: gray while it is hidden',
+                'if (w.action == TouchAction::Ghost || w.action == TouchAction::Line || w.action == TouchAction::Lights) { // ours: gray while it is hidden',
+                'overlay gray')
+          subre(ov, r'^([ \t]*)if \(w\.action == TouchAction::Ghost\) s\.ghost\(col\);[ \t]*\n[ \t]*else s\.line\(col\);[ \t]*$',
+                lambda m: m.group(1) + 'if (w.action == TouchAction::Ghost) s.ghost(col);\n' + m.group(1) +
+                          'else if (w.action == TouchAction::Line) s.line(col);\n' + m.group(1) +
+                          'else label(ui, w.x, w.y, "LAMP", c);', 'overlay draw')
+          subre(ed, r'^([ \t]*)\{"drive\.ghost", "Ghost"\},\s*\{"drive\.line", "Racing line"\},\s*\{"drive\.look", "Look back"\},[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) + '{"drive.lights", "Headlights"},', 'editor list')
+          subre(ed, r'ctl_\.set_switches\(\{\.ghost = true, \.line = true\}\);',
+                'ctl_.set_switches({.ghost = true, .line = true, .lights = true});', 'editor switches')
 
           # The player's lamps by hand: an override over the course/clock
           # automatic state, toggled by the button. AI and the pace car keep
           # following pagi-siang-malam as before.
-          after(wh, '    void set_lap_time(int lap, double lap_seconds); // ours v3: pagi-siang-malam by lap\n',
-              '    bool player_lamps_on() const { // ours: the LAMP button state\n'
-              '        return lamps_override_ >= 0 ? lamps_override_ != 0 : tod_.active() ? race::TimeOfDay::lamps_on(day_look()) : night_;\n'
-              '    }\n'
-              '    void toggle_player_lamps() { lamps_override_ = player_lamps_on() ? 0 : 1; }\n')
-          after(wh, '    float lap_hour_ = 7.5f;\n',
-              '    int lamps_override_ = -1; // ours: -1 automatic, 0 off, 1 on (player car)\n')
+          subre(wh, r'^([ \t]*)void set_lap_time\(int lap, double lap_seconds\); // ours v3: pagi-siang-malam by lap[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) + 'bool player_lamps_on() const { // ours: the LAMP button state\n'
+                          + m.group(1) + '    return lamps_override_ >= 0 ? lamps_override_ != 0 : tod_.active() ? race::TimeOfDay::lamps_on(day_look()) : night_;\n'
+                          + m.group(1) + '}\n'
+                          + m.group(1) + 'void toggle_player_lamps() { lamps_override_ = player_lamps_on() ? 0 : 1; }',
+                'set_lap_time declaration')
+          subre(wh, r'^([ \t]*)float lap_hour_ = 7\.5f;[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) +
+                          'int lamps_override_ = -1; // ours: -1 automatic, 0 off, 1 on (player car)', 'lap_hour member')
           # Both lit and unlit bodies always built, so the button works in
           # a plain daytime race too, not only under the lap clock.
           t = open(wc).read()
           t2 = re.sub(r'o\.night_body = tod_\.moving\(\) \|\| lap_tod_;', 'o.night_body = true; // ours: LAMP button', t)
           assert t2 != t, 'night_body line not found'
           open(wc, 'w').write(t2)
-          sub(wc, '    if (tod_.moving() || lap_tod_)\n        for (race::CarVisual* c : car_visuals_) c->light_lamps(race::TimeOfDay::lamps_on(look));\n',
-              '    if (tod_.moving() || lap_tod_ || lamps_override_ >= 0) {\n'
-              '        const bool auto_lamps = race::TimeOfDay::lamps_on(look);\n'
-              '        for (size_t i = 0; i < car_visuals_.size(); ++i)\n'
-              '            if (i == 0 && lamps_override_ >= 0) car_visuals_[i]->light_lamps(lamps_override_ != 0);\n'
-              '            else if (tod_.moving() || lap_tod_) car_visuals_[i]->light_lamps(auto_lamps);\n'
-              '    }\n')
+          subre(wc, r'^([ \t]*)if \(tod_\.moving\(\) \|\| lap_tod_\)[ \t]*\n[ \t]*for \(race::CarVisual\* c : car_visuals_\) c->light_lamps\(race::TimeOfDay::lamps_on\(look\)\);[ \t]*$',
+                lambda m: m.group(1) + 'if (tod_.moving() || lap_tod_ || lamps_override_ >= 0) {\n'
+                          + m.group(1) + '    const bool auto_lamps = race::TimeOfDay::lamps_on(look);\n'
+                          + m.group(1) + '    for (size_t i = 0; i < car_visuals_.size(); ++i)\n'
+                          + m.group(1) + '        if (i == 0 && lamps_override_ >= 0) car_visuals_[i]->light_lamps(lamps_override_ != 0);\n'
+                          + m.group(1) + '        else if (tod_.moving() || lap_tod_) car_visuals_[i]->light_lamps(auto_lamps);\n'
+                          + m.group(1) + '}', 'light_lamps loop')
           # Beams follow the lamps actually lit, the player's included by day.
-          sub(wc, '    if (tod_.active() && look.lamps > 0) o.beams = head_beams(cars, pose.eye, look.lamps);\n',
-              '    if ((tod_.active() && look.lamps > 0) || lamps_override_ == 1)\n'
-              '        o.beams = head_beams(cars, pose.eye, lamps_override_ == 1 ? 1.0f : look.lamps);\n')
-          sub(wc, '    for (size_t i = 0; i < std::min(cars.size(), car_visuals_.size()) && !cars_hidden_; ++i) {\n        const auto& head = car_visuals_[i]->lamps().head;\n',
-              '    for (size_t i = 0; i < std::min(cars.size(), car_visuals_.size()) && !cars_hidden_; ++i) {\n'
-              '        if (car_visuals_[i]->lamp_level() == 0) continue; // ours: no beam from unlit lamps\n'
-              '        const auto& head = car_visuals_[i]->lamps().head;\n')
+          subre(wc, r'^([ \t]*)if \(tod_\.active\(\) && look\.lamps > 0\) o\.beams = head_beams\(cars, pose\.eye, look\.lamps\);[ \t]*$',
+                lambda m: m.group(1) + 'if ((tod_.active() && look.lamps > 0) || lamps_override_ == 1)\n'
+                          + m.group(1) + '    o.beams = head_beams(cars, pose.eye, lamps_override_ == 1 ? 1.0f : look.lamps);',
+                'beams line')
+          subre(wc, r'^([ \t]*)for \(size_t i = 0; i < std::min\(cars\.size\(\), car_visuals_\.size\(\)\) && !cars_hidden_; \+\+i\) \{[ \t]*\n([ \t]*)const auto& head = car_visuals_\[i\]->lamps\(\)\.head;',
+                lambda m: m.group(1) + 'for (size_t i = 0; i < std::min(cars.size(), car_visuals_.size()) && !cars_hidden_; ++i) {\n'
+                          + m.group(2) + 'if (car_visuals_[i]->lamp_level() == 0) continue; // ours: no beam from unlit lamps\n'
+                          + m.group(2) + 'const auto& head = car_visuals_[i]->lamps().head;', 'head loop')
 
           # Shown while driving, gray while the lamps are off; one toggle
           # per press, not per frame held.
@@ -2541,11 +2585,13 @@ jobs:
           t = t[:m.start()] + ('return {.ghost = race_->ghost_to_switch(), .line = race_->line_to_switch(), .lights = true, '
                                '.ghost_off = race_->ghost_off(), .line_off = race_->line_off(), .lights_off = !race_->world().player_lamps_on()};') + t[m.end():]
           open(r, 'w').write(t)
-          after(r, '        if (mine && app.touch_action(gt3r::TouchAction::Line)) player_input_.special |= input::RaceInput::kBestLine;\n',
-              '        const bool lamp_btn = mine && app.touch_action(gt3r::TouchAction::Lights);\n'
-              '        if (lamp_btn && !lamp_btn_ && !paused_ && !quick_) race_->world().toggle_player_lamps();\n'
-              '        lamp_btn_ = lamp_btn;\n')
-          after(r, '    u32 last_special_ = 0;\n', '    bool lamp_btn_ = false; // ours: LAMP button edge\n')
+          subre(r, r'^([ \t]*)if \(mine && app\.touch_action\(gt3r::TouchAction::Line\)\) player_input_\.special \|= input::RaceInput::kBestLine;[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) + 'const bool lamp_btn = mine && app.touch_action(gt3r::TouchAction::Lights);\n'
+                          + m.group(1) + 'if (lamp_btn && !lamp_btn_ && !paused_ && !quick_) race_->world().toggle_player_lamps();\n'
+                          + m.group(1) + 'lamp_btn_ = lamp_btn;', 'touch Line action')
+          subre(r, r'^([ \t]*)u32 last_special_ = 0;[ \t]*$',
+                lambda m: m.group(0) + '\n' + m.group(1) + 'bool lamp_btn_ = false; // ours: LAMP button edge',
+                'last_special member')
           LAMPU
       - name: Timer endurance mulai saat green, tyre wear dua versi
         run: |
@@ -2556,6 +2602,11 @@ jobs:
               assert t.count(old) == count, (f, old, t.count(old))
               open(f, 'w').write(t.replace(old, new))
           def after(f, mark, more): sub(f, mark, mark + more)
+          def subre(f, pat, repl, what):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, what, n)
+              open(f, 'w').write(t2)
 
           vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
           opt = 'src/gt4r/app/screen_settings.cpp'
@@ -2637,19 +2688,21 @@ jobs:
           # limit counts from green (the first car completing the formation
           # lap; a race resumed past that keeps the old count rather than
           # resetting the pit clock).
-          after(psh, '    bool japan_ = false; // SCPS-17001 v1.05\'s program\n',
-              '    bool formation_done_ = false; // ours: green seen (formation endurance)\n'
-              '    u32 formation_ms_ = 0;       // ours: session time at green\n')
-          after(psc, 'void PitStops::after(const Session& session, Field& field) {\n    const StepRate::Scope at_rate(rate_);\n',
+          subre(psh, r"^([ \t]*)bool japan_ = false;.*$",
+                lambda m: m.group(0) + '\n' + m.group(1) + 'bool formation_done_ = false; // ours: green seen (formation endurance)\n'
+                          + m.group(1) + 'u32 formation_ms_ = 0;       // ours: session time at green', 'japan member')
+          subre(psc, r'^(void PitStops::after\(const Session& session, Field& field\) \{[ \t]*\n[ \t]*const StepRate::Scope at_rate\(rate_\);[ \t]*)$',
+              lambda m: m.group(1) + '\n'
               '    if (race_.formation_endurance && !formation_done_) { // ours: green starts the pit clock\n'
               '        int most = 0;\n'
               '        for (size_t i = 0; i < cars_.size() && i < session.cars().size(); ++i)\n'
               '            if (int(i) != race_.safety_car) most = std::max(most, session.crossings(i));\n'
               '        if (most >= 2) formation_done_ = true, formation_ms_ = most == 2 ? u32(session.time() * 1000.0) : 0;\n'
-              '    }\n')
-          sub(psc, '        ls.clock_ms = u32(session.time() * 1000.0);\n',
-              '        const u32 session_ms = u32(session.time() * 1000.0);\n'
-              '        ls.clock_ms = race_.formation_endurance ? (formation_done_ ? session_ms - std::min(session_ms, formation_ms_) : 0) : session_ms;\n')
+              '    }', 'PitStops::after')
+          subre(psc, r'^([ \t]*)ls\.clock_ms = u32\(session\.time\(\) \* 1000\.0\);[ \t]*$',
+              lambda m: m.group(1) + 'const u32 session_ms = u32(session.time() * 1000.0);\n'
+                        + m.group(1) + 'ls.clock_ms = race_.formation_endurance ? (formation_done_ ? session_ms - std::min(session_ms, formation_ms_) : 0) : session_ms;',
+              'ls.clock_ms line')
           GREENTYRE
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
