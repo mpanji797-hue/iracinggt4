@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: sxdot/GT4-SpecII-Revisited
-          ref: 299442d7978699b017c05b54412c26db28a913fd # GT4 R-Spec 1.2.0-rc1
+          ref: 8b574087f9f57b9ffd8306a701fd0046b6547b68 # GT4 R-Spec 1.2.0 day-night-smarter-ai (APK Mega)
           submodules: recursive
       - name: Sesuaikan dengan kode R-Spec
         run: |
@@ -2367,6 +2367,7 @@ jobs:
               'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {\n'
               '    lap_dark_ = 0;\n'
               '    lap_lights_ = false;\n'
+              '    if (tod_.active()) return; // ours: native day-night clock chosen in menu wins, no double darkening\n'
               '    if (laps < 2) return; // every course, stock or mod; endurance passes a large lap count\n'
               '    constexpr int kLapsPerPhase = 5;                 // laps per phase\n'
               '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n'
@@ -2381,9 +2382,9 @@ jobs:
               '}\n')
 
           # No sun glare at night.
-          sub(wc, '    m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));',
+          sub(wc, '    m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist) * (tod_.active() ? day_look().sun : 1.0f));',
               '    if (lap_dark_ < 0.5f) // no sun glare at night\n'
-              '        m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist));')
+              '        m.sun.add(m.overlay, rect, pose.view, frustum, m.sun.params().visibility(pose.eye, pose.fovy(), hits, &hist) * (tod_.active() ? day_look().sun : 1.0f));')
           # Lamp glows for every car at night, not only cars with lamps already on.
           sub(wc, 'if (int(i) == hidden || car_visuals_[i]->lamp_level() == 0) continue;',
               'if (int(i) == hidden || (car_visuals_[i]->lamp_level() == 0 && !lap_lights_)) continue;')
@@ -2832,302 +2833,55 @@ jobs:
           assert n == 1, 'ai_pitstop gate not found'
           open(r, 'w').write(t2)
           WEARSUSPEND
-      - name: Time of day di custom race (Auto/Morning/Day/Night)
+      - name: Auto di Time of day bawaan (cycle pagi-siang-malam per 5 lap)
         run: |
-          python3 <<'TIMEOFDAY'
+          python3 <<'TODAUTO'
           import re
           def sub(f, old, new):
               t = open(f).read()
-              assert t.count(old) == 1, (f, old, t.count(old))
+              assert t.count(old) == 1, (f, old[:70], t.count(old))
               open(f, 'w').write(t.replace(old, new))
-          def after(f, mark, more): sub(f, mark, mark + more)
-          def before(f, mark, more): sub(f, mark, more + mark)
 
+          # Ours: "Auto" joins the game's own Time of day row (the custom
+          # race page and the arcade page both use day_rows), second after
+          # "The course's own". No separate menu of ours. Auto is the
+          # pagi-siang-malam cycle per 5 laps; the named times stay the
+          # game's own fixed/moving clock. Its hour is the sentinel -2.
+          sub('src/gt4r/race/time_of_day.h', 'static constexpr int kTimes = 9;',
+              'static constexpr int kTimes = 10; // ours: + Auto, the cycle per 5 laps')
+          sub('src/gt4r/race/time_of_day.cpp',
+              '{"The course\'s own", "track", -1.0f},',
+              '{"The course\'s own", "track", -1.0f},  {"Auto", "auto", -2.0f}, // ours: pagi-siang-malam per 5 laps')
+
+          # A course the game's clock cannot take (night/dusk, some mod
+          # maps) still offers Auto: the cycle is an overlay and works on
+          # every course, mod maps too. Only the named times stay gated.
           q = 'src/gt4r/app/screen_quick_race.cpp'
-          gh = 'src/gt4r/menu/game.h'
-          r = 'src/gt4r/app/screen_race.cpp'
+          sub(q,
+              '        if (!day_course(course)) {\n'
+              '            r.info("Time of day", "The course\'s own");\n'
+              '            return;\n'
+              '        }\n',
+              '        if (!day_course(course)) { // ours: Auto still offered here\n'
+              '            r.choice("Time of day", {"The course\'s own", "Auto"}, size_t(now.time == 1 ? 1 : 0),\n'
+              '                     [now, set](size_t i) { set({i == 1 ? 1 : 0, now.speed}); });\n'
+              '            return;\n'
+              '        }\n')
+
+          # The race world: Auto (hour -2) turns the native clock off and
+          # the lap cycle on; any named time keeps the native clock and
+          # the cycle off, so there is no double darkening.
           wh = 'src/gt4r/app/race_world.h'
           wc = 'src/gt4r/app/race_world.cpp'
-
-          # The custom race keeps its time of day (config.ini [quickrace_custom]
-          # and saved races: time_of_day, 0 = Auto, 1 = Morning, 2 = Day,
-          # 3 = Night), like its difficulty. Auto is the pagi-siang-malam
-          # cycle per 5 laps as before; the other three stay fixed all race.
-          after(q, '    int difficulty = 0; // ours: 0 Normal, 1 Hard, 2 Very Hard, 3 Legend\n',
-              '    int time_of_day = 0; // ours: 0 Auto (cycle per 5 laps), 1 Morning, 2 Day, 3 Night\n')
-          after(q, '        if (const std::string v = get("difficulty"); !v.empty()) difficulty = std::clamp(std::atoi(v.c_str()), 0, 3);\n',
-              '        time_of_day = 0;\n'
-              '        if (const std::string v = get("time_of_day"); !v.empty()) time_of_day = std::clamp(std::atoi(v.c_str()), 0, 3);\n')
-          after(q, '        cfg.set(section, "difficulty", std::to_string(difficulty));\n',
-              '        cfg.set(section, "time_of_day", std::to_string(time_of_day));\n')
-
-          # The choice on the custom race page, between Endurance and Tires.
-          before(q, '        r.choice("Tires (AI follows you)"',
-              '        r.choice("Time of day", {"Auto", "Morning", "Day", "Night"},\n'
-              '                 size_t(std::clamp(custom_.time_of_day, 0, 3)),\n'
-              '                 [this](size_t i) { custom_.time_of_day = int(i), keep_custom(); });\n')
-
-          # Hand it to the race request at the start, like the difficulty.
-          after(gh, '    int custom_difficulty = 0; // ours: a custom race AI difficulty, 0 Normal .. 3 Legend\n',
-              '    int custom_time_of_day = 0; // ours: 0 Auto, 1 Morning, 2 Day, 3 Night\n')
-          after(q, '            q.custom_difficulty = std::clamp(custom_.difficulty, 0, 3);\n',
-              '            q.custom_time_of_day = std::clamp(custom_.time_of_day, 0, 3);\n')
-
-          # Into the race setup; only a custom race sets it (custom_tire_follow
-          # marks one), so other races keep the Auto cycle as before.
-          after(r, '    int ai_difficulty = 0;     // ours: custom race AI difficulty, 0 Normal .. 3 Legend\n',
-              '    int time_of_day = 0;       // ours: custom race time of day, 0 Auto .. 3 Night\n')
-          t = open(r).read()
-          m = re.search(r'^([ \t]*)setup_\.ai_difficulty = menus_ \? std::clamp\(menus_->game\(\)\.race\.custom_difficulty, 0, 3\) : 0;[ \t]*$', t, re.M)
-          assert m, 'ai_difficulty assignment not found'
-          ind = m.group(1)
-          more = ('\n' + ind + 'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow'
-                  ' ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3) : 0;')
-          open(r, 'w').write(t[:m.end()] + more + t[m.end():])
-          sub(r, 'world_->set_lap_night(h.lap, setup_.endurance_hours > 0 ? 999 : h.laps, double(flow.lap_ms(target)) / 1000.0);',
-              'world_->set_lap_night(h.lap, setup_.endurance_hours > 0 ? 999 : h.laps, double(flow.lap_ms(target)) / 1000.0, setup_.time_of_day);')
-
-          # Fixed Morning/Day/Night in the same overlay the cycle uses:
-          # same darkness values, lamps on at Night (the player's LAMP
-          # button still wins either way). Works on every track, mod maps
-          # too, and even a 1-lap race, since it skips the lap check.
-          sub(wh, 'void set_lap_night(int lap, int laps, double lap_seconds);',
-              'void set_lap_night(int lap, int laps, double lap_seconds, int tod = 0); // tod: 0 Auto cycle, 1 Morning, 2 Day, 3 Night fixed')
-          sub(wc, 'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds) {',
-              'void RaceWorld::set_lap_night(int lap, int laps, double lap_seconds, int tod) {')
-          sub(wc, '    if (laps < 2) return; // every course, stock or mod; endurance passes a large lap count\n'
-                  '    constexpr int kLapsPerPhase = 5;                 // laps per phase\n'
-                  '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',
-              '    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n'
-              '    if (tod >= 1 && tod <= 3) { // ours: fixed time of day, whole race\n'
-              '        lap_dark_ = kDark[tod - 1];\n'
-              '        lap_lights_ = tod == 3; // lamps on at night\n'
-              '        return;\n'
-              '    }\n'
-              '    if (laps < 2) return; // Auto: every course, stock or mod; endurance passes a large lap count\n'
-              '    constexpr int kLapsPerPhase = 5; // laps per phase\n')
-          TIMEOFDAY
-      - name: Time of day di arcade (Auto/Morning/Day/Night)
-        run: |
-          python3 <<'TIMEOFDAYARCADE'
-          import re
-          def sub(f, old, new, count=1):
-              t = open(f).read()
-              assert t.count(old) == count, (f, old, t.count(old))
-              open(f, 'w').write(t.replace(old, new))
-          def after(f, mark, more): sub(f, mark, mark + more)
-          def before(f, mark, more): sub(f, mark, more + mark)
-
-          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
-          opt = 'src/gt4r/app/screen_settings.cpp'
-          q = 'src/gt4r/app/screen_quick_race.cpp'
-          r = 'src/gt4r/app/screen_race.cpp'
-
-          # The arcade choice: Options, "Time of day" (config.ini [video]
-          # time_of_day, 0 = Auto cycle per 5 laps, 1 = Morning, 2 = Day,
-          # 3 = Night), saved like the other switches. The custom race
-          # keeps its own choice on its page and wins over this one.
-          after(vh, '    bool spotter = true;       // ours: car left/right voice\n',
-              '    int time_of_day = 0;       // ours: arcade time of day, 0 Auto .. 3 Night\n')
-          after(vc, '    v.spotter = flag(c, "spotter", v.spotter);\n',
-              '    if (const auto t = c.get(kSection, "time_of_day")) v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3});\n')
-          after(vc, '    on_off("spotter", spotter, was.spotter);\n',
-              '    if (time_of_day != was.time_of_day) c.set(kSection, "time_of_day", std::to_string(time_of_day));\n')
-          before(opt, '        rows_.choice("Frame rate counter"',
-              '        rows_.choice("Time of day", {"Auto", "Morning", "Day", "Night"}, size_t(std::clamp(v.time_of_day, 0, 3)), [set](size_t i) { set([&](auto& n) { n.time_of_day = int(i); }); });\n')
-
-          # The same choice on Arcade's setup page (Quick Race > Single
-          # Race, both the Prologue and the ordinary branch), under Laps,
-          # writing the same Options setting so the two stay in step.
-          sub(q, '            r.choice("Laps", laps, size_t(laps_), [this](size_t i) { laps_ = int(i), keep(); });\n',
-              '            r.choice("Laps", laps, size_t(laps_), [this](size_t i) { laps_ = int(i), keep(); });\n'
-              '            r.choice("Time of day", {"Auto", "Morning", "Day", "Night"},\n'
-              '                     size_t(std::clamp(app_.video().time_of_day, 0, 3)),\n'
-              '                     [this](size_t i) { settings::Video v = app_.video(); v.time_of_day = int(i); app_.set_video(v); });\n',
-              count=2)
-
-          # Into the race: a custom race's own choice first, else the
-          # arcade choice for Arcade's single race and time trial (from
-          # the menus or Quick Race alike). Other races keep Auto.
-          sub(r, 'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3) : 0;',
-              'setup_.time_of_day = menus_ && menus_->game().race.custom_tire_follow ? std::clamp(menus_->game().race.custom_time_of_day, 0, 3)'
-              ' : (setup_.sequence == "single_race" || sequence_ == "single_race" || setup_.sequence == "time_trial" || sequence_ == "time_trial")'
-              ' ? std::clamp(app.video().time_of_day, 0, 3) : 0; // ours: arcade time of day')
-          TIMEOFDAYARCADE
-      - name: Steering wheel mod bergerak smooth (node steering_wheel)
-        run: |
-          python3 <<'STEERING'
-          import re
-          def sub(f, old, new, count=1):
-              t = open(f).read()
-              assert t.count(old) == count, (f, old[:70], t.count(old))
-              open(f, 'w').write(t.replace(old, new))
-          def subre(f, pat, repl, label):
-              t = open(f).read()
-              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
-              assert n == 1, (f, label, n)
-              open(f, 'w').write(t2)
-
-          cv = 'src/gt4r/race/car_visual.cpp'
-          subre(cv, r'^#include <algorithm>[ \t]*\n', lambda m: m.group(0) + '#include <functional> // ours: steering node walk\n#include <cstdio> // ours: steering pivot name\n', 'functional include')
-          ch = 'src/gt4r/race/car_visual.h'
-          rw = 'src/gt4r/app/race_world.cpp'
-
-          # Smoothing state + the road-wheel angle as the target, so the
-          # wheel follows the buttons smoothly even with no driver figure.
-          subre(ch, r'^([ \t]*)std::vector<render::Mat4> turns;[^\n]*\n',
-                lambda m: m.group(0) + m.group(1) + 'float steer_smooth = 0; // ours: smoothed steering-wheel angle (rad)\n',
-                'Motion steer_smooth')
-          subre(ch, r'^([ \t]*)float steering_wheel = 0;[ \t]*\n',
-                lambda m: m.group(0) + m.group(1) + 'float road_steer = 0; // ours: steering-wheel target from the front wheels (rad, + left)\n',
-                'MotionInput road_steer')
-          subre(rw, r'^([ \t]*)in\.brake = cars\[i\]\.brake, in\.brake_lamps = cars\[i\]\.brake_lamps;[ \t]*\n',
-                lambda m: m.group(0) + m.group(1) + 'in.road_steer = -5.625f * (cars[i].wheels[0].steer + cars[i].wheels[1].steer); // ours: x11.25 avg; steer + is right, so negated: + is left\n',
-                'race_world road_steer')
-
-          # own_body: split a steering_wheel node out of the mod GLB body.
-          sub(cv,
-              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses) {',
-              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses,\n'
-              '                      scene::Model* steer_model, std::array<float, 16>* steer_pivot) {')
-          sub(cv,
-              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
-              '    scene::Model m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
-              '    try {\n'
-              '        poses = speed_poses(*b.glb, go, m);',
-              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
-              '    // Ours: a node named steering_wheel is a moving part of its own,\n'
-              '    // turned smoothly with the steering (see step_motion).\n'
-              '    Bytes body_glb, steer_glb;\n'
-              '    float steer_px = 0, steer_py = 0, steer_pz = 0; bool steer_pivot_given = false; // ours: exact pivot from the node name\n'
-              '    ByteSpan body_file = *b.glb;\n'
-              '    if (steer_model && steer_pivot) try {\n'
-              '        const gt3r::json::Value doc = gt3r::json::Value::parse(glb_json(*b.glb));\n'
-              '        const auto& nodes = doc["nodes"].items();\n'
-              '        std::vector<int> slots(nodes.size(), 0);\n'
-              '        std::vector<char> seen(nodes.size(), 0);\n'
-              '        std::function<void(size_t, bool)> mark = [&](size_t i, bool on) {\n'
-              '            if (seen[i]) return; seen[i] = 1; // ours: no cycle can hang/crash the walk\n'
-              '            std::string n = nodes[i]["name"].string();\n'
-              '            for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));\n'
-              '            if (const size_t pp = n.find("steering_wheel_p_"); pp != std::string::npos &&\n'
-              '                std::sscanf(n.c_str() + pp, "steering_wheel_p_%f_%f_%f", &steer_px, &steer_py, &steer_pz) == 3)\n'
-              '                steer_pivot_given = true; // ours: glb-frame wheel centre\n'
-              '            on = on || n.find("steering_wheel") != std::string::npos || n.find("steeringwheel") != std::string::npos ||\n'
-              '                 n.find("steer_wheel") != std::string::npos;\n'
-              '            if (on) slots[i] = 1;\n'
-              '            for (const auto& c : nodes[i]["children"].items())\n'
-              '                if (const int k = c.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), on);\n'
-              '        };\n'
-              '        const auto& scenes = doc["scenes"];\n'
-              '        const int scene_at = doc["scene"].integer(0);\n'
-              '        if (scene_at >= 0 && size_t(scene_at) < scenes.size())\n'
-              '            for (const auto& rn : scenes[size_t(scene_at)]["nodes"].items())\n'
-              '                if (const int k = rn.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), false);\n'
-              '        bool any = false;\n'
-              '        for (size_t i = 0; i < nodes.size(); ++i) any |= slots[i] == 1 && nodes[i].has("mesh");\n'
-              '        if (any) {\n'
-              '            body_glb = glb_of_slot(*b.glb, doc, slots, 0);\n'
-              '            steer_glb = glb_of_slot(*b.glb, doc, slots, 1);\n'
-              '            body_file = body_glb;\n'
-              '        }\n'
-              '    } catch (const std::exception&) {\n'
-              '        body_glb.clear(), steer_glb.clear(), body_file = *b.glb;\n'
-              '    }\n'
-              '    scene::Model m = gt3r::load_glb(body_file, go, name + "/own");\n'
-              '    try {\n'
-              '        poses = speed_poses(body_file, go, m);')
-          sub(cv,
-              '    lower(m);\n'
-              '    for (auto& pose : poses) lower(pose.model);\n'
-              '    m.compute_bounds();\n'
-              '    return m;',
-              '    lower(m);\n'
-              '    for (auto& pose : poses) lower(pose.model);\n'
-              '    body_glb.clear(), body_glb.shrink_to_fit(); // ours: free the split copy before loading the wheel\n'
-              '    if (!steer_glb.empty()) try {\n'
-              '        gt3r::GlbOptions so = go;\n'
-              '        so.generate_lods = false; // (drawn at the near level, in the cockpit)\n'
-              '        *steer_model = gt3r::load_glb(steer_glb, so, name + "/steering_wheel");\n'
-              '        steer_glb.clear(), steer_glb.shrink_to_fit();\n'
-              '        lower(*steer_model);\n'
-              '        share_textures(*steer_model);\n'
-              '        // Ours: the part is drawn at the body LOD; give it every level or\n'
-              '        // selecting the car in the showroom (far LOD) can force-close.\n'
-              '        const size_t steer_meshes = steer_model->meshes.size();\n'
-              '        for (int lod = 1; lod < 3; ++lod)\n'
-              '            for (size_t i = 0; i < steer_meshes; ++i) {\n'
-              '                steer_model->meshes.push_back(steer_model->meshes[i]);\n'
-              '                steer_model->meshes.back().lod = lod;\n'
-              '            }\n'
-              '        steer_model->compute_bounds();\n'
-              '        // Pivot: the exact wheel centre when the node name gives it\n'
-              '        // (glb frame: x/z flip to the body frame, y less the lowering),\n'
-              '        // else the bounds centre. Column axis rearward drops a touch\n'
-              '        // (wheel top toward the driver): tilt negative, small.\n'
-              '        const float cx = steer_pivot_given ? -steer_px : 0.5f * (steer_model->bounds_min[0] + steer_model->bounds_max[0]);\n'
-              '        const float cy = steer_pivot_given ? steer_py - down : 0.5f * (steer_model->bounds_min[1] + steer_model->bounds_max[1]);\n'
-              '        const float cz = steer_pivot_given ? -steer_pz : 0.5f * (steer_model->bounds_min[2] + steer_model->bounds_max[2]);\n'
-              '        const float tilt = -0.05f, cs = std::cos(tilt), sn = std::sin(tilt);\n'
-              '        *steer_pivot = {1, 0, 0, 0, 0, cs, -sn, 0, 0, sn, cs, 0, cx, cy, cz, 1};\n'
-              '    } catch (const std::exception&) {\n'
-              '        // Ours: never force-close on the wheel: fall back to the whole\n'
-              '        // body as made (wheel static) instead of a split body.\n'
-              '        *steer_model = scene::Model{};\n'
-              '        m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
-              '        lower(m);\n'
-              '    }\n'
-              '    m.compute_bounds();\n'
-              '    return m;')
-
-          # Constructor: keep the split wheel, add it as a moving part
-          # after the brake loop (so body_levels never overwrites it).
-          sub(cv,
-              '    std::optional<scene::Model> own;\n'
-              '    std::vector<SpeedPose> poses;',
-              '    std::optional<scene::Model> own;\n'
-              '    std::vector<SpeedPose> poses;\n'
-              '    scene::Model steer_model; // ours: the mod steering_wheel node\n'
-              '    std::array<float, 16> steer_pivot{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};')
-          sub(cv, 'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses);',
-              'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses, &steer_model, &steer_pivot);')
-          sub(cv,
-              '    if (moving_) {\n'
-              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).',
-              '    if (!steer_model.meshes.empty()) { // ours: the mod steering wheel as a turned part\n'
-              '        if (!moving_) moving_ = std::make_unique<Moving>();\n'
-              '        // Ours: into the list FIRST, then to_gpu. In the menu to_gpu\n'
-              '        // only records the slot address for a later upload, so the\n'
-              '        // part must already sit at its final address (a local part\n'
-              '        // moved into the vector afterwards left a dangling address\n'
-              '        // and force-closed when the car was picked). No second brake\n'
-              '        // slot: a mod body is always drawn from slot 0.\n'
-              '        moving_->parts.reserve(moving_->parts.size() + 1);\n'
-              '        moving_->parts.push_back(Moving::Part{});\n'
-              '        Moving::Part& part = moving_->parts.back();\n'
-              '        part.op = 0x06, part.cell = mdls::kSteeringWheelTurn;\n'
-              '        part.pivot = steer_pivot;\n'
-              '        part.pivot_inverse = inverse_affine(steer_pivot);\n'
-              '        to_gpu(part.gpu[0], std::move(steer_model));\n'
-              '    }\n'
-              '    if (moving_) {\n'
-              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).')
-
-          # Smooth following: exponential damping toward the target angle,
-          # clamped like a real wheel, in step_motion.
-          sub(cv, '    if (!mv.parts.empty()) m.turns = part_matrices(m.state, in);',
-              '    if (!mv.parts.empty()) {\n'
-              '        MotionInput smooth = in; // ours: the wheel follows smoothly, never snapping\n'
-              '        const float target = std::clamp(in.road_steer != 0.0f ? in.road_steer : in.steering_wheel, -2.4f, 2.4f);\n'
-              '        const float k = 1.0f - std::exp(-14.0f * std::max(seconds, 0.0f));\n'
-              '        m.steer_smooth += (target - m.steer_smooth) * k;\n'
-              '        smooth.steering_wheel = m.steer_smooth;\n'
-              '        m.turns = part_matrices(m.state, smooth);\n'
-              '    }')
-          sub(cv, '    m.turns = moving_->still_turns;',
-              '    m.turns = moving_->still_turns;\n    m.steer_smooth = 0; // ours')
-          print("steering wheel mod terpasang")
-          STEERING
+          sub(wh, '    bool lap_lights_ = false; // night: every car lamps on\n',
+              '    bool lap_lights_ = false; // night: every car lamps on\n'
+              '    bool lap_auto_ = false;   // ours: Time of day = Auto, cycle per 5 laps\n')
+          sub(wc, '        tod_.configure(number(race::TimeOfDay::kHourOption, -1), number(race::TimeOfDay::kSpeedOption, 0));\n',
+              '        lap_auto_ = number(race::TimeOfDay::kHourOption, -1) <= -1.5f; // ours: Auto\n'
+              '        tod_.configure(lap_auto_ ? -1.0f : number(race::TimeOfDay::kHourOption, -1), lap_auto_ ? 0.0f : number(race::TimeOfDay::kSpeedOption, 0));\n')
+          sub(wc, '    if (tod_.active()) return; // ours: native day-night clock chosen in menu wins, no double darkening\n',
+              '    if (!lap_auto_) return; // ours: the cycle runs only on Auto; a named time is the native clock\n')
+          TODAUTO
       - name: Tombol ATUR kamera
         run: |
           python3 - <<'CAM'
@@ -3384,8 +3138,13 @@ jobs:
                       'constexpr float kDark[3] = {0.18f, 0.0f, 0.78f}; // ours: mod lampu v6 kNightLift 1.35, night scenery brighter',t,count=1)
           assert n==1, 'kDark night value not found'
           # If build source has the newer time-of-day look, apply v6 exactly.
-          if 'kNightLift' in t:
+          if 'kNightLift =' in t:
               t=re.sub(r'kNightLift = [0-9.]+f','kNightLift = 1.35f',t,count=1)
+          elif 'race::TodLook day_look() const { return tod_.look(weather_seconds()); }' in open('src/gt4r/app/race_world.h').read():
+              wh='src/gt4r/app/race_world.h'; th=open(wh).read()
+              th=th.replace('race::TodLook day_look() const { return tod_.look(weather_seconds()); }',
+                'race::TodLook day_look() const { race::TodLook l = tod_.look(weather_seconds()); const float n_lift = l.sun <= 0 ? l.lamps : 0.0f; constexpr float kNightLift = 1.35f; for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kNightLift - 1) * n_lift; return l; } // ours: mod lampu v6',1)
+              open(wh,'w').write(th); print('day_look kNightLift inline applied')
           elif 'RaceWorld::day_look()' in t:
               t,n=re.subn(r'(race::TodLook l = [^;]+;\n)',
                 r"\1    const float n_lift = l.sun <= 0 ? l.lamps : 0.0f; // ours: mod lampu v6\n    constexpr float kNightLift = 1.35f;\n    for (size_t c = 0; c < 3; ++c) l.scenery[c] *= 1 + (kNightLift - 1) * n_lift;\n",t,count=1)
@@ -3403,7 +3162,7 @@ jobs:
                   t=re.sub(r'kSpread = [0-9.]+f, kReach = [0-9.]+f','kSpread = 0.22f, kReach = 0.04f',t,count=1)
               else:
                   # widen/farther: nearest car two side beams, all tipped up
-                  pat=r'for \(const auto& entry : all\) out\.push_back\(entry\.second\);'
+                  pat=r'for \(const auto& (?:entry|\[d, b\]) : all\) out\.push_back\((?:entry\.second|b)\);'
                   repl=('constexpr float kSpread = 0.22f, kReach = 0.04f; // ours: mod lampu v6 wider/farther\n'
                         '    const size_t limit = size_t(render::DrawOptions::kMaxBeams);\n'
                         '    for (const auto& entry : all) {\n'
