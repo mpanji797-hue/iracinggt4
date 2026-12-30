@@ -1905,7 +1905,7 @@ jobs:
           # sent down the pit lane; once the leader is back at the line it is gone (hidden
           # and without contact, see RaceWorld::hide_safety) and held stopped in the pits.
           # No safety car for a crash: formation only.
-          after(dh, 'bool formation = false; //', ' bool safety_car = false; //')
+          sub(dh, 'bool formation = false; //', 'bool formation = false; bool safety_car = false; //')
           after(dh, '    bool forming() const { return forming_; }\n',
               '    bool safety_gone() const { return safety_gone_; }\n')
           # The form_side_ line was written by the formation step inside a triple-quoted
@@ -2090,7 +2090,7 @@ jobs:
                   'const int place = int(flow.place(i));' + t[m.end():])
 
           # The display and the engineer: SAFETY CAR while it leads, gone once it is in.
-          after(h, 'bool formation = false; //', ' bool safety_car = false; //')
+          sub(h, 'bool formation = false; //', 'bool formation = false; bool safety_car = false; //')
           sub(c, 'text(small, x + 205.5f, y + 13, black, "FORMATION", kCentered);',
               'text(small, x + 205.5f, y + 13, black, s.safety_car ? "SAFETY CAR" : "FORMATION", kCentered);')
           sub(r, '        h.formation = !replaying_ && !menu_scene_ && world_->forming();',
