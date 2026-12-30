@@ -1908,8 +1908,18 @@ jobs:
           after(dh, 'bool formation = false; //', ' bool safety_car = false; //')
           after(dh, '    bool forming() const { return forming_; }\n',
               '    bool safety_gone() const { return safety_gone_; }\n')
-          after(dh, '            float form_side_ = -1.5f;             // the first column\'s metres from the line, + right\n',
-              '            bool safety_in_ = false, safety_gone_ = false; // ours: the safety car sent in, then gone\n')
+          # The form_side_ line was written by the formation step inside a triple-quoted
+          # block, so its indent in drivers.h is 4 spaces, not the 12 it looks like in
+          # this file (the YAML block dedents it). Match the line loosely, whatever its
+          # indent or comment spacing, and put the safety flags right after it.
+          import re
+          t = open(dh).read()
+          m = re.search(r'^([ \t]*)float form_side_ = -1\.5f;.*\n', t, re.M)
+          assert m, 'form_side_ line not found in drivers.h'
+          if 'safety_in_' not in t:
+              open(dh, 'w').write(t[:m.end()] + m.group(1) +
+                  'bool safety_in_ = false, safety_gone_ = false; // ours: the safety car sent in, then gone\n' +
+                  t[m.end():])
 
           import re
           t = open(dc).read()
