@@ -2077,11 +2077,17 @@ jobs:
           # Not in the leaderboard, and no numbered pin on the map.
           sub(r, 'order.push_back({upto(run_dist_[i]).back(), i});',
               'if (!(setup_.safety_car && i + 1 == run_dist_.size())) order.push_back({upto(run_dist_[i]).back(), i});')
-          sub(r, '''                    for (size_t i = 0; i < cars.size(); ++i) {
-                          const int place = int(flow.place(i));''',
-              '''                    for (size_t i = 0; i < cars.size(); ++i) {
-                          if (setup_.safety_car && i + 1 == cars.size()) continue; // no pin for the safety car
-                          const int place = int(flow.place(i));''')
+          # The pin loop was written by an earlier step inside a triple-quoted block,
+          # so its indent in screen_race.cpp is 12/16 spaces, not the 20/16 it looks
+          # like here (the YAML block dedents it). Match loosely, keep its indent.
+          import re
+          t = open(r).read()
+          m = re.search(r'^([ \t]*)for \(size_t i = 0; i < cars\.size\(\); \+\+i\) \{\n([ \t]*)const int place = int\(flow\.place\(i\)\);', t, re.M)
+          assert m, 'map pin loop not found in screen_race.cpp'
+          if 'no pin for the safety car' not in t:
+              open(r, 'w').write(t[:m.end(1)] + 'for (size_t i = 0; i < cars.size(); ++i) {\n' + m.group(2) +
+                  'if (setup_.safety_car && i + 1 == cars.size()) continue; // no pin for the safety car\n' + m.group(2) +
+                  'const int place = int(flow.place(i));' + t[m.end():])
 
           # The display and the engineer: SAFETY CAR while it leads, gone once it is in.
           after(h, 'bool formation = false; //', ' bool safety_car = false; //')
@@ -2139,7 +2145,7 @@ jobs:
               '    int ai_difficulty = 0;     // ours: custom race AI difficulty, 0 Normal .. 3 Legend\n')
           import re
           t = open(r).read()
-          m = re.search(r'^([ \t]*)Setup run = setup_;\n', t, re.M)
+          m = re.search(r'^([ \t]*)(?:Setup|auto) run = setup_;.*\n', t, re.M) or re.search(r'^([ \t]*)Setup run\b.*\n', t, re.M)
           assert m, 'Setup run line not found'
           ind = m.group(1)
           more = ind + 'setup_.ai_difficulty = menus_ ? std::clamp(menus_->game().race.custom_difficulty, 0, 3) : 0;\n'
