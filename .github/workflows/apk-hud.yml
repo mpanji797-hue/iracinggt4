@@ -3296,12 +3296,16 @@ jobs:
               }
               // [cameras] race_views: the game's three views, or ours as well; in_car_shake.
           """)
-          sub(race, "    std::vector<gt3r::race::CustomCamera> customs_;\n",
-              """    std::vector<gt3r::race::CustomCamera> customs_; // the player's own cameras that are enabled (Setup::custom_cameras)
-              bool aiming_ = false;                           // (aim_camera)
-              Uint64 aim_ms_ = 0;
-              float zoom_ = 1; // (the camera being aimed: 1 the game's lens)
-          """)
+          # (the build source's customs_ line already carries a comment, so match the whole line loosely)
+          import re
+          _p = Path(race)
+          _s = _p.read_text(encoding="utf-8")
+          _pat = re.compile(r"(?m)^([ \t]*std::vector<[^>\n]*CustomCamera>\s+customs_;[^\n]*\n)")
+          assert len(_pat.findall(_s)) == 1, "customs_ declaration not found in screen_race.cpp"
+          _s = _pat.sub(lambda m: m.group(1) + "    bool aiming_ = false; // (aim_camera)\n"
+                                               "    Uint64 aim_ms_ = 0;\n"
+                                               "    float zoom_ = 1; // (the camera being aimed: 1 the game's lens)\n", _s, count=1)
+          _p.write_text(_s, encoding="utf-8")
           sub(race, "if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)\n",
               """if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)
                   if (mine && app.touch_aim()) {
