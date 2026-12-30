@@ -2954,6 +2954,388 @@ jobs:
               ' : (setup_.sequence == "single_race" || sequence_ == "single_race" || setup_.sequence == "time_trial" || sequence_ == "time_trial")'
               ' ? std::clamp(app.video().time_of_day, 0, 3) : 0; // ours: arcade time of day')
           TIMEOFDAYARCADE
+      - name: Steering wheel mod bergerak smooth (node steering_wheel)
+        run: |
+          python3 <<'STEERING'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old[:70], t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def subre(f, pat, repl, label):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, label, n)
+              open(f, 'w').write(t2)
+
+          cv = 'src/gt4r/race/car_visual.cpp'
+          subre(cv, r'^#include <algorithm>[ \t]*\n', lambda m: m.group(0) + '#include <functional> // ours: steering node walk\n', 'functional include')
+          ch = 'src/gt4r/race/car_visual.h'
+          rw = 'src/gt4r/app/race_world.cpp'
+
+          # Smoothing state + the road-wheel angle as the target, so the
+          # wheel follows the buttons smoothly even with no driver figure.
+          subre(ch, r'^([ \t]*)std::vector<render::Mat4> turns;[^\n]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float steer_smooth = 0; // ours: smoothed steering-wheel angle (rad)\n',
+                'Motion steer_smooth')
+          subre(ch, r'^([ \t]*)float steering_wheel = 0;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float road_steer = 0; // ours: steering-wheel target from the front wheels (rad, + left)\n',
+                'MotionInput road_steer')
+          subre(rw, r'^([ \t]*)in\.brake = cars\[i\]\.brake, in\.brake_lamps = cars\[i\]\.brake_lamps;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'in.road_steer = 5.625f * (cars[i].wheels[0].steer + cars[i].wheels[1].steer); // ours: x11.25 avg, + left\n',
+                'race_world road_steer')
+
+          # own_body: split a steering_wheel node out of the mod GLB body.
+          sub(cv,
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses) {',
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses,\n'
+              '                      scene::Model* steer_model, std::array<float, 16>* steer_pivot) {')
+          sub(cv,
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    scene::Model m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(*b.glb, go, m);',
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    // Ours: a node named steering_wheel is a moving part of its own,\n'
+              '    // turned smoothly with the steering (see step_motion).\n'
+              '    Bytes body_glb, steer_glb;\n'
+              '    ByteSpan body_file = *b.glb;\n'
+              '    if (steer_model && steer_pivot) try {\n'
+              '        const gt3r::json::Value doc = gt3r::json::Value::parse(glb_json(*b.glb));\n'
+              '        const auto& nodes = doc["nodes"].items();\n'
+              '        std::vector<int> slots(nodes.size(), 0);\n'
+              '        std::function<void(size_t, bool)> mark = [&](size_t i, bool on) {\n'
+              '            std::string n = nodes[i]["name"].string();\n'
+              '            for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));\n'
+              '            on = on || n.find("steering_wheel") != std::string::npos || n.find("steeringwheel") != std::string::npos ||\n'
+              '                 n.find("steer_wheel") != std::string::npos;\n'
+              '            if (on) slots[i] = 1;\n'
+              '            for (const auto& c : nodes[i]["children"].items())\n'
+              '                if (const int k = c.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), on);\n'
+              '        };\n'
+              '        const auto& scenes = doc["scenes"];\n'
+              '        if (scenes.size())\n'
+              '            for (const auto& rn : scenes[size_t(doc["scene"].integer(0))]["nodes"].items())\n'
+              '                if (const int k = rn.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), false);\n'
+              '        bool any = false;\n'
+              '        for (size_t i = 0; i < nodes.size(); ++i) any |= slots[i] == 1 && nodes[i].has("mesh");\n'
+              '        if (any) {\n'
+              '            body_glb = glb_of_slot(*b.glb, doc, slots, 0);\n'
+              '            steer_glb = glb_of_slot(*b.glb, doc, slots, 1);\n'
+              '            body_file = body_glb;\n'
+              '        }\n'
+              '    } catch (const std::exception&) {\n'
+              '        body_glb.clear(), steer_glb.clear(), body_file = *b.glb;\n'
+              '    }\n'
+              '    scene::Model m = gt3r::load_glb(body_file, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(body_file, go, m);')
+          sub(cv,
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    m.compute_bounds();\n'
+              '    return m;',
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    if (!steer_glb.empty()) {\n'
+              '        gt3r::GlbOptions so = go;\n'
+              '        so.generate_lods = false; // (drawn at the near level, in the cockpit)\n'
+              '        *steer_model = gt3r::load_glb(steer_glb, so, name + "/steering_wheel");\n'
+              '        lower(*steer_model);\n'
+              '        steer_model->compute_bounds();\n'
+              '        // Pivot: the wheel face centre (rear-most z in the body frame,\n'
+              '        // nose -z), column tilted up toward the driver about x.\n'
+              '        const float cx = 0.5f * (steer_model->bounds_min[0] + steer_model->bounds_max[0]);\n'
+              '        const float cy = 0.5f * (steer_model->bounds_min[1] + steer_model->bounds_max[1]);\n'
+              '        const float cz = steer_model->bounds_max[2] - 0.01f;\n'
+              '        const float tilt = 0.18f, cs = std::cos(tilt), sn = std::sin(tilt);\n'
+              '        *steer_pivot = {1, 0, 0, 0, 0, cs, -sn, 0, 0, sn, cs, 0, cx, cy, cz, 1};\n'
+              '    }\n'
+              '    m.compute_bounds();\n'
+              '    return m;')
+
+          # Constructor: keep the split wheel, add it as a moving part
+          # after the brake loop (so body_levels never overwrites it).
+          sub(cv,
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;',
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;\n'
+              '    scene::Model steer_model; // ours: the mod steering_wheel node\n'
+              '    std::array<float, 16> steer_pivot{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};')
+          sub(cv, 'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses);',
+              'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses, &steer_model, &steer_pivot);')
+          sub(cv,
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).',
+              '    if (!steer_model.meshes.empty()) { // ours: the mod steering wheel as a turned part\n'
+              '        if (!moving_) moving_ = std::make_unique<Moving>();\n'
+              '        Moving::Part part;\n'
+              '        part.op = 0x06, part.cell = mdls::kSteeringWheelTurn;\n'
+              '        part.pivot = steer_pivot;\n'
+              '        part.pivot_inverse = inverse_affine(steer_pivot);\n'
+              '        to_gpu(part.gpu[0], std::move(steer_model));\n'
+              '        moving_->parts.push_back(std::move(part));\n'
+              '    }\n'
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).')
+
+          # Smooth following: exponential damping toward the target angle,
+          # clamped like a real wheel, in step_motion.
+          sub(cv, '    if (!mv.parts.empty()) m.turns = part_matrices(m.state, in);',
+              '    if (!mv.parts.empty()) {\n'
+              '        MotionInput smooth = in; // ours: the wheel follows smoothly, never snapping\n'
+              '        const float target = std::clamp(in.road_steer != 0.0f ? in.road_steer : in.steering_wheel, -2.4f, 2.4f);\n'
+              '        const float k = 1.0f - std::exp(-14.0f * std::max(seconds, 0.0f));\n'
+              '        m.steer_smooth += (target - m.steer_smooth) * k;\n'
+              '        smooth.steering_wheel = m.steer_smooth;\n'
+              '        m.turns = part_matrices(m.state, smooth);\n'
+              '    }')
+          sub(cv, '    m.turns = moving_->still_turns;',
+              '    m.turns = moving_->still_turns;\n    m.steer_smooth = 0; // ours')
+          print("steering wheel mod terpasang")
+          STEERING
+      - name: Tombol ATUR kamera
+        run: |
+          python3 - <<'CAM'
+          from pathlib import Path
+
+          def sub(path, old, new):
+              p = Path(path)
+              s = p.read_text(encoding="utf-8")
+              assert s.count(old) == 1, f"{path}: bagian yang dicari tidak pas ({s.count(old)}): {old[:60]}"
+              p.write_text(s.replace(old, new), encoding="utf-8")
+
+          # Touch controls: an EDIT button; while aiming, the camera's buttons alone in place of the driving controls.
+          th = "engine/gt3r/src/input/touch_controls.h"
+          tcpp = "engine/gt3r/src/input/touch_controls.cpp"
+          sub(th, "    Ghost, Line, Lights\n};", "    Ghost, Line, Lights, Aim, AimFollow\n};")
+          # (a wider lens than the editor's 100 degrees, for 0.1x)
+          sub("engine/gt3r/src/race/custom_cameras.h", "kMinFov = 15, kMaxFov = 100;", "kMinFov = 15, kMaxFov = 156;")
+          sub(th, "    const std::vector<Widget>& widgets() const { return widgets_; }\n",
+              """    const std::vector<Widget>& widgets() const { return widgets_; }
+              // Ours: the camera-aiming buttons in place of the driving controls.
+              bool aiming_ = false;
+              bool aim_follow_ = true; // (the button\'s label: the camera turns with the car)
+              void set_aim_follow(bool on) {
+                  if (on == aim_follow_) return;
+                  aim_follow_ = on;
+                  if (aiming_ && layout_ == TouchLayout::Driving) rebuild_keeping_fingers();
+              }
+              void set_aiming(bool on) {
+                  if (on == aiming_) return;
+                  aiming_ = on;
+                  if (layout_ == TouchLayout::Driving) rebuild_keeping_fingers();
+              }
+          """)
+          sub(tcpp, '"drive.extra", "drive.ghost", "drive.line", "drive.lights", "drive.look"};',
+              '"drive.extra",   "drive.ghost", "drive.line",   "drive.look",\n                                      "drive.aim"};')
+          sub(tcpp, "    if (layout_ == TouchLayout::Driving) {\n        if (cfg_.steering == TouchConfig::Steering::Buttons) {\n",
+              """    if (layout_ == TouchLayout::Driving && aiming_) {
+                  // Ours: aiming the camera. Nothing but its buttons: moving it on the left, turning it on the right.
+                  const float k = std::min(s, (mR - mL) / 580), bw = 72 * k, bh = 40 * k, g = 6; // (smaller where the two sides would meet)
+                  const auto key_button = [&](float x, float y, const char* text, const char* key, TouchAction act) {
+                      Widget w = rect_button(x, y, bw, bh, PadButton::Start, text);
+                      w.kind = Widget::Kind::Action;
+                      w.action = act;
+                      add(w, key);
+                  };
+                  const auto cross = [&](float cx, float cy, const char* const (&text)[4], const char* const (&key)[4]) {
+                      key_button(cx - bw / 2, cy - bh * 1.5f - g, text[0], key[0], TouchAction::None);
+                      key_button(cx - bw / 2, cy + bh / 2 + g, text[1], key[1], TouchAction::None);
+                      key_button(cx - bw * 1.5f - g, cy - bh / 2, text[2], key[2], TouchAction::None);
+                      key_button(cx + bw / 2 + g, cy - bh / 2, text[3], key[3], TouchAction::None);
+                  };
+                  const float cy = mB - bh * 1.5f - g, left = mL + bw * 1.5f + g, right = mR - bw * 1.5f - g;
+                  cross(left, cy, {"FORWARD", "BACK", "LEFT", "RIGHT"}, {"aim.fwd", "aim.back", "aim.left", "aim.right"});
+                  cross(right, cy, {"LOOK UP", "LOOK DN", "LOOK L", "LOOK R"}, {"aim.lup", "aim.ldown", "aim.lleft", "aim.lright"});
+                  key_button(left + bw * 1.5f + g + 12, cy - bh - g / 2, "HIGHER", "aim.up", TouchAction::None);
+                  key_button(left + bw * 1.5f + g + 12, cy + g / 2, "LOWER", "aim.down", TouchAction::None);
+                  const float top = cx_mid - bw * 2.75f - g * 2;
+                  key_button(top, mT, "ZOOM -", "aim.zout", TouchAction::None);
+                  key_button(top + (bw + g), mT, "OK", "drive.aim", TouchAction::Aim);
+                  key_button(top + (bw + g) * 2, mT, "RESET", "aim.reset", TouchAction::None);
+                  key_button(top + (bw + g) * 3, mT, "ZOOM +", "aim.zin", TouchAction::None);
+                  key_button(top + (bw + g) * 4, mT, aim_follow_ ? "FOLLOW ON" : "FOLLOW OFF", "aim.follow", TouchAction::AimFollow);
+                  widgets_.back().w = bw * 1.5f; // (the longer words)
+                  return; // (as laid out here: not moved, hidden or mirrored)
+              }
+              if (layout_ == TouchLayout::Driving) {
+                  if (cfg_.steering == TouchConfig::Steering::Buttons) {
+          """)
+          sub(tcpp, '            add(button(look_x, mT + sr, sr, PadButton::L1, "REAR"), "drive.look");\n        }\n',
+              """            add(button(look_x, mT + sr, sr, PadButton::L1, "REAR"), "drive.look");
+                  }
+                  // Ours: aim the camera (EDIT), at the first of these places clear of the other buttons.
+                  {
+                      const float hr = sr * kHitScale;
+                      const std::pair<float, float> spots[] = {{cx_mid + 3 * step, mT + sr}, {cx_mid - 3 * step, mT + sr},
+                                                               {cx_mid + 4 * step, mT + sr}, {cx_mid - 4 * step, mT + sr},
+                                                               {cx_mid + step, mT + sr + step}};
+                      auto [ax, ay] = spots[4];
+                      for (const auto& [x, y] : spots) {
+                          bool clear = x - hr >= mL && x + hr <= mR;
+                          for (const Widget& o : widgets_)
+                              if (!o.hidden && o.shape == Widget::Shape::Circle && o.kind != Widget::Kind::Steering &&
+                                  std::hypot(o.x - x, o.y - y) <= hr + o.w * kHitScale + kGap / 4)
+                                  clear = false;
+                          if (clear) { ax = x, ay = y; break; }
+                      }
+                      Widget w = button(ax, ay, sr, PadButton::Start, "EDIT");
+                      w.kind = Widget::Kind::Action;
+                      w.action = TouchAction::Aim;
+                      add(w, "drive.aim");
+                  }
+          """)
+          sub("src/gt4r/app/screen_touch_editor.cpp", '{"drive.look", "Look back"},\n',
+              '{"drive.look", "Look back"},\n    {"drive.aim", "Aim camera"},\n')
+
+          # The app: EDIT turns aiming on and off; while on, which camera buttons are held.
+          ah = "src/gt4r/app/app.h"
+          sub(ah, "    const std::optional<std::array<float, 2>>& touch_look() const { return touch_look_; }\n",
+              """    const std::optional<std::array<float, 2>>& touch_look() const { return touch_look_; }
+              // Aiming the camera (EDIT), the buttons held: {forward, right, up, turn right, tilt up, reset, zoom in, FOLLOW tapped}, -1 .. 1.
+              const std::optional<std::array<float, 8>>& touch_aim() const { return touch_aim_; }
+              void set_aim_follow(bool on) { aim_follow_ = on; } // (the FOLLOW button's label)
+          """)
+          sub(ah, "    std::optional<std::array<float, 2>> touch_look_; // (touch_look)\n",
+              """    std::optional<std::array<float, 2>> touch_look_; // (touch_look)
+              std::optional<std::array<float, 8>> touch_aim_;  // (touch_aim)
+              bool cam_mode_ = false, aim_follow_ = true;
+          """)
+          ac = "src/gt4r/app/app.cpp"
+          sub(ac, "            if (player == 0) touch_camera_ = touch_look_back_ = false, touch_look_.reset();\n",
+              "            if (player == 0) touch_camera_ = touch_look_back_ = false, touch_look_.reset(), touch_aim_.reset();\n")
+          sub(ac, "                touch_look_ = input::take_touch_look(touch_.controls(), ov);\n",
+              """                touch_look_ = input::take_touch_look(touch_.controls(), ov);
+                          const bool driving = touch_.controls().layout() == gt3r::TouchLayout::Driving;
+                          if (driving && touch_.controls().action_pressed(gt3r::TouchAction::Aim)) cam_mode_ = !cam_mode_;
+                          if (!driving) cam_mode_ = false;
+                          if (cam_mode_) {
+                              std::array<float, 8> move{};
+                              for (const auto& w : touch_.controls().widgets()) {
+                                  if (!w.active) continue;
+                                  const std::string_view key = w.key;
+                                  if (key == "aim.fwd") move[0] += 1;
+                                  else if (key == "aim.back") move[0] -= 1;
+                                  else if (key == "aim.right") move[1] += 1;
+                                  else if (key == "aim.left") move[1] -= 1;
+                                  else if (key == "aim.up") move[2] += 1;
+                                  else if (key == "aim.down") move[2] -= 1;
+                                  else if (key == "aim.lright") move[3] += 1;
+                                  else if (key == "aim.lleft") move[3] -= 1;
+                                  else if (key == "aim.lup") move[4] += 1;
+                                  else if (key == "aim.ldown") move[4] -= 1;
+                                  else if (key == "aim.reset") move[5] = 1;
+                                  else if (key == "aim.zin") move[6] += 1;
+                                  else if (key == "aim.zout") move[6] -= 1;
+                              }
+                              if (touch_.controls().action_pressed(gt3r::TouchAction::AimFollow)) move[7] = 1;
+                              touch_aim_ = move;
+                              touch_look_.reset();
+                          }
+                          touch_.controls().set_aim_follow(aim_follow_);
+                          touch_.controls().set_aiming(cam_mode_);
+          """)
+
+          # The race: the player's own camera "My camera", moved and turned by the buttons, the race held still meanwhile.
+          race = "src/gt4r/app/screen_race.cpp"
+          sub(race, "    // [cameras] race_views: the game's three views, or ours as well; in_car_shake.\n", """    // EDIT: the player's own camera "My camera", moved and turned by the on-screen buttons.
+              bool aiming() const { return aiming_; }
+              float zoom() const { return zoom_; }
+              void aim_camera(App& app, const std::array<float, 8>& m) {
+                  if (opening() || opening_tv() || watched_ || replaying_) return;
+                  using gt3r::race::CustomCamera;
+                  constexpr const char* kName = "My camera";
+                  constexpr float kFov = 47.9f, kTan = 0.44416f; // the game's lens (degrees) and its tan(half)
+                  auto own = std::find_if(customs_.begin(), customs_.end(), [&](const CustomCamera& c) { return c.name == kName; });
+                  if (own == customs_.end()) {
+                      const std::vector<CustomCamera> all = gt3r::race::load_custom_cameras(app.config());
+                      const auto kept = std::find_if(all.begin(), all.end(), [&](const CustomCamera& c) { return c.name == kName; });
+                      CustomCamera c;
+                      if (kept != all.end()) c = *kept;
+                      else if (all.size() < size_t(CustomCamera::kMaxCameras)) c.id = gt3r::race::new_custom_camera_id(all), c.name = kName, c.mount = CustomCamera::Mount::Body;
+                      else return;
+                      c.enabled = true;
+                      customs_.push_back(c);
+                      own = customs_.end() - 1;
+                  }
+                  if (mount_ != race::DriveCamera::kCustom + own->id) mount_ = race::DriveCamera::kCustom + own->id, view_cut_ = true;
+                  const Uint64 now = SDL_GetTicks();
+                  const float dt = aiming_ ? std::min(float(now - aim_ms_) / 1000.0f, 0.05f) : 0.0f;
+                  aim_ms_ = now, aiming_ = true;
+                  if (own->mount != CustomCamera::Mount::Body) own->mount = CustomCamera::Mount::Follow;
+                  if (m[7] > 0) own->mount = own->mount == CustomCamera::Mount::Body ? CustomCamera::Mount::Follow : CustomCamera::Mount::Body, view_cut_ = true;
+                  app.set_aim_follow(own->mount == CustomCamera::Mount::Body);
+                  if (m[5] > 0) own->offset = {0.0f, 0.7f, 6.0f}, own->yaw = own->pitch = own->roll = 0, own->fov = kFov;
+                  // Forward and sideways go the way the camera faces, level; offset: x right, y up, z back.
+                  const float yaw = own->yaw * 0.0174533f, sn = std::sin(yaw), cs = std::cos(yaw), step = 3.0f * dt;
+                  const auto moved = [](float v, float by, float lo, float hi) { return std::clamp(v + by, std::min(v, lo), std::max(v, hi)); };
+                  own->offset.x = moved(own->offset.x, (m[0] * sn + m[1] * cs) * step, -15.0f, 15.0f);
+                  own->offset.z = moved(own->offset.z, (-m[0] * cs + m[1] * sn) * step, -15.0f, 25.0f);
+                  own->offset.y = moved(own->offset.y, m[2] * 1.5f * dt, -0.9f, 10.0f);
+                  gt3r::race::look_camera(*own, m[3] * 1.0f * dt, m[4] * 0.7f * dt);
+                  if (m[6] != 0) { // zoom: 1x the game's lens, held: three times nearer or wider a second, 0.1x .. 3x
+                      const float t = std::tan(own->fovy() * 0.5f) * std::pow(3.0f, -m[6] * dt);
+                      own->fov = 2 * std::atan(std::clamp(t, kTan / 3.0f, kTan / 0.1f)) / 0.0174533f;
+                  }
+                  zoom_ = kTan / std::tan(own->fovy() * 0.5f);
+                  own->clamp();
+              }
+              void keep_aim(App& app) {
+                  aiming_ = false;
+                  const auto own = custom();
+                  if (!own) return;
+                  std::vector<gt3r::race::CustomCamera> all = gt3r::race::load_custom_cameras(app.config());
+                  auto at = std::find_if(all.begin(), all.end(), [&](const gt3r::race::CustomCamera& c) { return c.id == own->id; });
+                  if (at != all.end()) *at = *own;
+                  else all.push_back(*own);
+                  gt3r::race::save_custom_cameras(app.config(), all);
+                  app.config().set("cameras", "last_view", std::to_string(race::DriveCamera::kCustom + own->id));
+                  app.save_config();
+              }
+              // [cameras] race_views: the game's three views, or ours as well; in_car_shake.
+          """)
+          sub(race, "    std::vector<gt3r::race::CustomCamera> customs_;\n",
+              """    std::vector<gt3r::race::CustomCamera> customs_; // the player's own cameras that are enabled (Setup::custom_cameras)
+              bool aiming_ = false;                           // (aim_camera)
+              Uint64 aim_ms_ = 0;
+              float zoom_ = 1; // (the camera being aimed: 1 the game's lens)
+          """)
+          sub(race, "if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)\n",
+              """if (touch_look_) player_input_.stick[2] = (*app.touch_look())[0], player_input_.stick[3] = (*app.touch_look())[1]; // (and the look around)
+                  if (mine && app.touch_aim()) {
+                      const bool was = race_->aiming();
+                      race_->aim_camera(app, *app.touch_aim());
+                      if (!was && race_->aiming() && !online_) race_->pause_sound(true);
+                  } else if (race_->aiming()) {
+                      race_->keep_aim(app);
+                      if (!online_ && !paused_) race_->pause_sound(false);
+                  }
+          """)
+          sub(race, "    void run_steps(App& app, double dt) {\n",
+              """    void run_steps(App& app, double dt) {
+                  // (Aiming the camera: the race stands still, so the car does not drive on by itself.)
+                  if (race_->aiming() && !online_ && !export_ && benchmark_ == nullptr) {
+                      feedback_.stop(app.input(), 0);
+                      return;
+                  }
+          """)
+          sub(race, "if (setup_.hud && !monitor_up && (", "if (setup_.hud && !race_->aiming() && !monitor_up && (")
+          sub(race, "            race_->render(ui, {0, 0, ui.width(), float(Ui::kHeight)}, look_back_, !quick_);\n",
+              "            race_->render(ui, {0, 0, ui.width(), float(Ui::kHeight)}, look_back_, !quick_);\n"
+              "            if (race_->aiming() && !quick_) {\n"
+              "                char line[64];\n"
+              "                std::snprintf(line, sizeof(line), \"HOLD a button, OK = done    ZOOM %.1fx\", double(race_->zoom()));\n"
+              "                ui.text_center(62, line, colors::kAccent);\n"
+              "            }\n")
+          # (a camera fixed to the car but well away from it is heard from outside, as the chase view is)
+          sub("src/gt4r/race/drive_camera.cpp", "    p.heard_in_car = c.mount != Mount::Follow;\n",
+              "    p.heard_in_car = c.mount != Mount::Follow && !(c.mount == Mount::Body && render::length(c.offset) > 2.5f);\n")
+          sub(race, "(custom() && custom()->mount == gt3r::race::CustomCamera::Mount::Follow);",
+              "(custom() && (custom()->mount == gt3r::race::CustomCamera::Mount::Follow || custom()->mount == gt3r::race::CustomCamera::Mount::Body));")
+          print("kamera bisa diatur terpasang")
+          CAM
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
