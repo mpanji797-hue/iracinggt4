@@ -3718,6 +3718,43 @@ jobs:
           open(wc,'w').write(t)
           print('beam all modes: tier3 dyn_lights forced outside Full (pbr/shadows/ssgi/atmo/rt off), pool floored at 2.5')
           LAMPALLMODES
+      - name: Beam cockpit lebih menyorot ke depan dan melebar
+        run: |
+          python3 <<'LAMPCOCKPIT'
+          # Panji test: beam already works in every lighting mode, but from
+          # cockpit the road ahead is still not visible enough -- the pool
+          # sits too close/narrow. Push it farther forward and wider:
+          # range 105 -> 140 m, gain 75 -> 110, outer cone cos 0.38 -> 0.28,
+          # bright core cos 0.68 -> 0.52, dip halved (0.02 -> 0.01) so the
+          # beam lands farther ahead instead of under the nose, and the
+          # fallback road pool floor 2.5 -> 4.0 for when the cinema pass
+          # is not ready. Ray-traced values scale the same way.
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('car.ray_traced ? 0.0f : 0.02f','car.ray_traced ? 0.0f : 0.01f'), # less dip, lands farther ahead
+           ('const float gain = (car.ray_traced ? 82.5f : 75.0f); // ours: video-bright, 5x stock',
+            'const float gain = (car.ray_traced ? 121.0f : 110.0f); // ours: cockpit-bright, road visible ahead'),
+           ('const float range = car.ray_traced ? 120.0f : 105.0f; // ours: video reach',
+            'const float range = car.ray_traced ? 160.0f : 140.0f; // ours: cockpit reach'),
+           ('l.cos_outer = 0.38f; // ours: video-wide cone','l.cos_outer = 0.28f; // ours: cockpit-wide cone'),
+           ('l.cos_inner = 0.68f; // ours: wide bright core','l.cos_inner = 0.52f; // ours: wider bright core'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          assert 'if ((night || car.lamps_on)' in c,'beam condition not found'
+          assert c!=corig
+          open(cs,'w').write(c)
+          wc='src/gt4r/app/race_world.cpp'
+          t=open(wc).read(); orig=t
+          old='sh.headlamps = std::max(env.headlamp_pool, 2.5f); // ours: strong pool fallback, day too'
+          assert t.count(old)==1,('headlamp pool floor',t.count(old))
+          t=t.replace(old,'sh.headlamps = std::max(env.headlamp_pool, 4.0f); // ours: stronger pool fallback, cockpit road visible')
+          assert t!=orig
+          open(wc,'w').write(t)
+          print('beam cockpit: gain 110/121, range 140/160, cone 0.28/0.52, dip 0.01, pool floor 4.0')
+          LAMPCOCKPIT
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
