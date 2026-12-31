@@ -3585,8 +3585,11 @@ jobs:
           assert n == 1, 'safety SC-in trigger not found'
           t = t2.replace('if (front >= lap - 5.0f) safety_gone_ = true;', 'if (front >= green_at - 5.0f) safety_gone_ = true;')
           assert 'green_at - 5.0f' in t, 'safety gone line not found'
-          t = t.replace('if (front >= lap) forming_ = false;', 'if (front >= green_at) forming_ = false;')
-          assert 'front >= green_at' in t, 'formation end line not found'
+          # green_at is declared inside the safety-car block above, but the
+          # formation-end line sits outside it, so inline the same value here
+          # (build error 2026-12-31: use of undeclared identifier 'green_at').
+          t = t.replace('if (front >= lap) forming_ = false;', 'if (front >= (pace_.rolling_sector3 ? 0.0f : lap)) forming_ = false;')
+          assert 'front >= (pace_.rolling_sector3 ? 0.0f : lap)' in t, 'formation end line not found'
           open(dc, 'w').write(t)
 
           # Lap counting: rolling green is the first crossing (old 0), so no
