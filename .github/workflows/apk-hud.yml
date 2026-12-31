@@ -2804,6 +2804,7 @@ jobs:
       - name: Tyre wear tetap on setelah suspend/resume
         run: |
           python3 <<'WEARSUSPEND'
+          import re
           r = 'src/gt4r/app/screen_race.cpp'
           t = open(r).read()
           # A resumed race is rebuilt from the checkpoint shell with
