@@ -2958,6 +2958,180 @@ jobs:
               ' : (setup_.sequence == "single_race" || sequence_ == "single_race" || setup_.sequence == "time_trial" || sequence_ == "time_trial")'
               ' ? std::clamp(app.video().time_of_day, 0, 3) : 0; // ours: arcade time of day')
           TIMEOFDAYARCADE
+      - name: Steering wheel mod bergerak smooth (node steering_wheel)
+        run: |
+          python3 <<'STEERING'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old[:70], t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def subre(f, pat, repl, label):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, label, n)
+              open(f, 'w').write(t2)
+
+          cv = 'src/gt4r/race/car_visual.cpp'
+          subre(cv, r'^#include <algorithm>[ \t]*\n', lambda m: m.group(0) + '#include <functional> // ours: steering node walk\n#include <cstdio> // ours: steering pivot name\n', 'functional include')
+          ch = 'src/gt4r/race/car_visual.h'
+          rw = 'src/gt4r/app/race_world.cpp'
+
+          # Smoothing state + the road-wheel angle as the target, so the
+          # wheel follows the buttons smoothly even with no driver figure.
+          subre(ch, r'^([ \t]*)std::vector<render::Mat4> turns;[^\n]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float steer_smooth = 0; // ours: smoothed steering-wheel angle (rad)\n',
+                'Motion steer_smooth')
+          subre(ch, r'^([ \t]*)float steering_wheel = 0;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'float road_steer = 0; // ours: steering-wheel target from the front wheels (rad, + left)\n',
+                'MotionInput road_steer')
+          subre(rw, r'^([ \t]*)in\.brake = cars\[i\]\.brake, in\.brake_lamps = cars\[i\]\.brake_lamps;[ \t]*\n',
+                lambda m: m.group(0) + m.group(1) + 'in.road_steer = -5.625f * (cars[i].wheels[0].steer + cars[i].wheels[1].steer); // ours: x11.25 avg; steer + is right, so negated: + is left\n',
+                'race_world road_steer')
+
+          # own_body: split a steering_wheel node out of the mod GLB body.
+          sub(cv,
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses) {',
+              'scene::Model own_body(const ModCarBody& b, const CarSpec& spec, const std::string& name, bool generate_lods, int spoiler, std::vector<SpeedPose>& poses,\n'
+              '                      scene::Model* steer_model, std::array<float, 16>* steer_pivot) {')
+          sub(cv,
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    scene::Model m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(*b.glb, go, m);',
+              '    if (spoiler != 0) go.layer = wing_body_layer(*b.glb);\n'
+              '    // Ours: a node named steering_wheel is a moving part of its own,\n'
+              '    // turned smoothly with the steering (see step_motion).\n'
+              '    Bytes body_glb, steer_glb;\n'
+              '    float steer_px = 0, steer_py = 0, steer_pz = 0; bool steer_pivot_given = false; // ours: exact pivot from the node name\n'
+              '    ByteSpan body_file = *b.glb;\n'
+              '    if (steer_model && steer_pivot) try {\n'
+              '        const gt3r::json::Value doc = gt3r::json::Value::parse(glb_json(*b.glb));\n'
+              '        const auto& nodes = doc["nodes"].items();\n'
+              '        std::vector<int> slots(nodes.size(), 0);\n'
+              '        std::vector<char> seen(nodes.size(), 0);\n'
+              '        std::function<void(size_t, bool)> mark = [&](size_t i, bool on) {\n'
+              '            if (seen[i]) return; seen[i] = 1; // ours: no cycle can hang/crash the walk\n'
+              '            std::string n = nodes[i]["name"].string();\n'
+              '            for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));\n'
+              '            if (const size_t pp = n.find("steering_wheel_p_"); pp != std::string::npos &&\n'
+              '                std::sscanf(n.c_str() + pp, "steering_wheel_p_%f_%f_%f", &steer_px, &steer_py, &steer_pz) == 3)\n'
+              '                steer_pivot_given = true; // ours: glb-frame wheel centre\n'
+              '            on = on || n.find("steering_wheel") != std::string::npos || n.find("steeringwheel") != std::string::npos ||\n'
+              '                 n.find("steer_wheel") != std::string::npos;\n'
+              '            if (on) slots[i] = 1;\n'
+              '            for (const auto& c : nodes[i]["children"].items())\n'
+              '                if (const int k = c.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), on);\n'
+              '        };\n'
+              '        const auto& scenes = doc["scenes"];\n'
+              '        const int scene_at = doc["scene"].integer(0);\n'
+              '        if (scene_at >= 0 && size_t(scene_at) < scenes.size())\n'
+              '            for (const auto& rn : scenes[size_t(scene_at)]["nodes"].items())\n'
+              '                if (const int k = rn.integer(-1); k >= 0 && size_t(k) < nodes.size()) mark(size_t(k), false);\n'
+              '        bool any = false;\n'
+              '        for (size_t i = 0; i < nodes.size(); ++i) any |= slots[i] == 1 && nodes[i].has("mesh");\n'
+              '        if (any) {\n'
+              '            body_glb = glb_of_slot(*b.glb, doc, slots, 0);\n'
+              '            steer_glb = glb_of_slot(*b.glb, doc, slots, 1);\n'
+              '            body_file = body_glb;\n'
+              '        }\n'
+              '    } catch (const std::exception&) {\n'
+              '        body_glb.clear(), steer_glb.clear(), body_file = *b.glb;\n'
+              '    }\n'
+              '    scene::Model m = gt3r::load_glb(body_file, go, name + "/own");\n'
+              '    try {\n'
+              '        poses = speed_poses(body_file, go, m);')
+          sub(cv,
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    m.compute_bounds();\n'
+              '    return m;',
+              '    lower(m);\n'
+              '    for (auto& pose : poses) lower(pose.model);\n'
+              '    body_glb.clear(), body_glb.shrink_to_fit(); // ours: free the split copy before loading the wheel\n'
+              '    if (!steer_glb.empty()) try {\n'
+              '        gt3r::GlbOptions so = go;\n'
+              '        so.generate_lods = false; // (drawn at the near level, in the cockpit)\n'
+              '        *steer_model = gt3r::load_glb(steer_glb, so, name + "/steering_wheel");\n'
+              '        steer_glb.clear(), steer_glb.shrink_to_fit();\n'
+              '        lower(*steer_model);\n'
+              '        share_textures(*steer_model);\n'
+              '        // Ours: the part is drawn at the body LOD; give it every level or\n'
+              '        // selecting the car in the showroom (far LOD) can force-close.\n'
+              '        const size_t steer_meshes = steer_model->meshes.size();\n'
+              '        for (int lod = 1; lod < 3; ++lod)\n'
+              '            for (size_t i = 0; i < steer_meshes; ++i) {\n'
+              '                steer_model->meshes.push_back(steer_model->meshes[i]);\n'
+              '                steer_model->meshes.back().lod = lod;\n'
+              '            }\n'
+              '        steer_model->compute_bounds();\n'
+              '        // Pivot: the exact wheel centre when the node name gives it\n'
+              '        // (glb frame: x/z flip to the body frame, y less the lowering),\n'
+              '        // else the bounds centre. Column axis rearward drops a touch\n'
+              '        // (wheel top toward the driver): tilt negative, small.\n'
+              '        const float cx = steer_pivot_given ? -steer_px : 0.5f * (steer_model->bounds_min[0] + steer_model->bounds_max[0]);\n'
+              '        const float cy = steer_pivot_given ? steer_py - down : 0.5f * (steer_model->bounds_min[1] + steer_model->bounds_max[1]);\n'
+              '        const float cz = steer_pivot_given ? -steer_pz : 0.5f * (steer_model->bounds_min[2] + steer_model->bounds_max[2]);\n'
+              '        const float tilt = -0.05f, cs = std::cos(tilt), sn = std::sin(tilt);\n'
+              '        *steer_pivot = {1, 0, 0, 0, 0, cs, -sn, 0, 0, sn, cs, 0, cx, cy, cz, 1};\n'
+              '    } catch (const std::exception&) {\n'
+              '        // Ours: never force-close on the wheel: fall back to the whole\n'
+              '        // body as made (wheel static) instead of a split body.\n'
+              '        *steer_model = scene::Model{};\n'
+              '        m = gt3r::load_glb(*b.glb, go, name + "/own");\n'
+              '        lower(m);\n'
+              '    }\n'
+              '    m.compute_bounds();\n'
+              '    return m;')
+
+          # Constructor: keep the split wheel, add it as a moving part
+          # after the brake loop (so body_levels never overwrites it).
+          sub(cv,
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;',
+              '    std::optional<scene::Model> own;\n'
+              '    std::vector<SpeedPose> poses;\n'
+              '    scene::Model steer_model; // ours: the mod steering_wheel node\n'
+              '    std::array<float, 16> steer_pivot{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};')
+          sub(cv, 'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses);',
+              'own = own_body(*mod, spec, name, opt.generate_mod_lods, spoiler, poses, &steer_model, &steer_pivot);')
+          sub(cv,
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).',
+              '    if (!steer_model.meshes.empty()) { // ours: the mod steering wheel as a turned part\n'
+              '        if (!moving_) moving_ = std::make_unique<Moving>();\n'
+              '        // Ours: into the list FIRST, then to_gpu. In the menu to_gpu\n'
+              '        // only records the slot address for a later upload, so the\n'
+              '        // part must already sit at its final address (a local part\n'
+              '        // moved into the vector afterwards left a dangling address\n'
+              '        // and force-closed when the car was picked). No second brake\n'
+              '        // slot: a mod body is always drawn from slot 0.\n'
+              '        moving_->parts.reserve(moving_->parts.size() + 1);\n'
+              '        moving_->parts.push_back(Moving::Part{});\n'
+              '        Moving::Part& part = moving_->parts.back();\n'
+              '        part.op = 0x06, part.cell = mdls::kSteeringWheelTurn;\n'
+              '        part.pivot = steer_pivot;\n'
+              '        part.pivot_inverse = inverse_affine(steer_pivot);\n'
+              '        to_gpu(part.gpu[0], std::move(steer_model));\n'
+              '    }\n'
+              '    if (moving_) {\n'
+              '        // The parts at rest: the still registers\' turns (the steering wheel straight, the lever as made).')
+
+          # Smooth following: exponential damping toward the target angle,
+          # clamped like a real wheel, in step_motion.
+          sub(cv, '    if (!mv.parts.empty()) m.turns = part_matrices(m.state, in);',
+              '    if (!mv.parts.empty()) {\n'
+              '        MotionInput smooth = in; // ours: the wheel follows smoothly, never snapping\n'
+              '        const float target = std::clamp(in.road_steer != 0.0f ? in.road_steer : in.steering_wheel, -2.4f, 2.4f);\n'
+              '        const float k = 1.0f - std::exp(-14.0f * std::max(seconds, 0.0f));\n'
+              '        m.steer_smooth += (target - m.steer_smooth) * k;\n'
+              '        smooth.steering_wheel = m.steer_smooth;\n'
+              '        m.turns = part_matrices(m.state, smooth);\n'
+              '    }')
+          sub(cv, '    m.turns = moving_->still_turns;',
+              '    m.turns = moving_->still_turns;\n    m.steer_smooth = 0; // ours')
+          print("steering wheel mod terpasang")
+          STEERING
       - name: Tombol ATUR kamera
         run: |
           python3 - <<'CAM'
@@ -3277,6 +3451,155 @@ jobs:
           assert t!=orig
           open(wc,'w').write(t)
           LAMPUV6
+      - name: Rolling start sektor 3 (2 kolom rapi)
+        run: |
+          python3 <<'ROLLSECTOR3'
+          import re
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sh, sc = 'src/gt4r/sim/session.h', 'src/gt4r/sim/session.cpp'
+          psh, psc = 'src/gt4r/sim/ai/pit_stops.h', 'src/gt4r/sim/ai/pit_stops.cpp'
+
+          # Formation choice becomes Off / Full lap / Rolling sector 3. The old
+          # on/off config still reads (on = full lap); the mode is saved too.
+          after(vh, '    bool formation_lap = false; // ours\n',
+              '    int formation_mode = 0; // ours: 0 off, 1 full lap, 2 rolling sector 3\n')
+          after(vc, '    v.formation_lap = flag(c, "formation_lap", v.formation_lap);\n',
+              '    v.formation_mode = v.formation_lap ? 1 : 0;\n'
+              '    if (const auto t = c.get(kSection, "formation_mode")) { const std::string s = gt3r::to_lower(gt3r::trim(*t)); v.formation_mode = s == "sector3" || s == "rolling" ? 2 : s == "full" || s == "on" ? 1 : s == "off" ? 0 : step_of(std::atoi(s.c_str()), {0, 1, 2}); v.formation_lap = v.formation_mode > 0; }\n')
+          after(vc, '    on_off("formation_lap", formation_lap, was.formation_lap);\n',
+              '    if (formation_mode != was.formation_mode) c.set(kSection, "formation_mode", std::to_string(formation_mode));\n')
+          sub(opt, 'rows_.choice("Formation lap", {"Off", "On"}, v.formation_lap, [set](size_t i) { set([&](auto& n) { n.formation_lap = i == 1; }); });',
+              'rows_.choice("Formation lap", {"Off", "Full lap", "Rolling sector 3"}, size_t(std::clamp(v.formation_mode, 0, 2)), [set](size_t i) { set([&](auto& n) { n.formation_mode = int(i), n.formation_lap = i > 0; }); });')
+
+          # Flags through pace, flow and pit clock.
+          sub(dh, 'bool formation = false; bool safety_car = false; //',
+              'bool formation = false; bool safety_car = false; bool rolling_sector3 = false; //')
+          after(fh, '    bool formation = false; // the first lap is the formation lap\n',
+              '    bool rolling_sector3 = false; // ours: formation from sector 3, green at the line\n')
+          after(psh, '    bool formation_endurance = false; // ours: the pit clock starts at green\n',
+              '    bool rolling_sector3 = false; // ours: green is the first crossing\n')
+          after(wc, 'pr.formation_endurance = setup_.pace.formation && setup_.endurance_hours > 0;\n',
+              '                    pr.rolling_sector3 = setup_.pace.rolling_sector3;\n')
+          sub(psc, 'if (most >= 2) formation_done_ = true, formation_ms_ = most == 2 ? u32(session.time() * 1000.0) : 0;',
+              'const int green_crossings = race_.rolling_sector3 ? 1 : 2;\n'
+              '        if (most >= green_crossings) formation_done_ = true, formation_ms_ = most == green_crossings ? u32(session.time() * 1000.0) : 0;')
+
+          # Race setup: rolling mode is a true rolling start (no standing hold,
+          # clock from green), not the standing grid countdown of a full lap.
+          after(r, '    bool safety_car = false;   // ours: a safety car leads the formation\n',
+              '    bool rolling_sector3 = false; // ours: rolling formation from sector 3\n')
+          after(r, '        ws.pace.safety_car = setup_.safety_car;\n',
+              '        setup_.rolling_sector3 = setup_.formation && app.video().formation_mode == 2;\n'
+              '        ws.pace.rolling_sector3 = setup_.rolling_sector3;\n')
+          sub(r, '        if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;\n',
+              '        if (setup_.formation && app.video().formation_mode == 2) setup_.start = race::StartType::Rolling, setup_.start_given = true, ws.own_hold = false;\n'
+              '        else if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;\n')
+          sub(r, '        fs.laps = setup_.laps + (setup_.formation ? 1 : 0);\n',
+              '        fs.laps = setup_.laps + (setup_.formation && !setup_.rolling_sector3 ? 1 : 0);\n')
+          after(r, '        fs.safety_car = setup_.safety_car ? int(world_->car_count()) - 1 : -1;\n',
+              '        fs.rolling_sector3 = setup_.rolling_sector3;\n')
+
+          # Slots, assigned after the safety car has taken pole and the rolling
+          # places of an ordinary start have been cleared: safety -1, then the
+          # participants in grid order. Two tidy columns, already moving.
+          before(r, '        if (setup.world_record) {',
+              '        if (setup_.rolling_sector3) {\n'
+              '            for (auto& e : ws.entries) {\n'
+              '                e.rolling_slot = setup_.safety_car ? e.grid_place - 1 : e.grid_place;\n'
+              '                e.start_speed = 70.0f / 3.6f, e.start_kind = 2;\n'
+              '            }\n'
+              '        }\n')
+
+          # Entry fields: the slot, and a lateral offset for the two columns.
+          after(wh, '    float start_distance = std::numeric_limits<float>::quiet_NaN(); // a rolling start\'s place (sim::Entry::start_distance)\n',
+              '    int rolling_slot = -2; // ours: sector-3 rolling slot (-1 safety car, -2 none)\n')
+          after(sh, '    float start_distance = std::numeric_limits<float>::quiet_NaN();\n',
+              '    float start_lateral = 0; // ours: metres right of the road middle at a rolling start\n')
+
+          # Placement: leader exactly at the start of sector 3 (the second split
+          # point; two thirds of the lap where a course/mod map has no splits),
+          # safety car 12 m ahead in the middle, participants staggered behind
+          # in two columns (rows 10 m, second column 5 m back, +-1.15 m), the
+          # same spacing the formation drive then holds. Tail rows simply run
+          # back into late sector 2 on a big field.
+          after(wc, '    starts_.clear();\n',
+              '    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3\n'
+              '    if (r.sectors.size() >= 2 && r.sectors[1] > road.length * 0.25f && r.sectors[1] < road.length - 50.0f) sector3 = r.sectors[1];\n')
+          sub(wc, '        std::optional<race::CarStart> rolling;\n'
+                  '        if (we.start_kind == 6) rolling.emplace(), rolling->kind = 6; // (a pit start in its box: the free practice\'s player)\n',
+              '        std::optional<race::CarStart> rolling;\n'
+              '        const int slot = we.rolling_slot;\n'
+              '        const float actual = sector3 + (slot < 0 ? 12.0f : -(float(slot / 2) * 10.0f + float(slot % 2) * 5.0f));\n'
+              '        const float lateral = slot < 0 ? 0.0f : (slot % 2 ? -1.15f : 1.15f);\n'
+              '        if (slot >= -1 && road.length > 0) rolling.emplace(), rolling->kind = 2, rolling->distance = int(actual - road.length), rolling->speed = 70; // ours: sector-3 rolling, counted from behind the line\n'
+              '        else if (we.start_kind == 6) rolling.emplace(), rolling->kind = 6; // (a pit start in its box: the free practice\'s player)\n')
+          sub(wc, '        if (rolling && !p.line && rolling->kind != 6) entries[i].start_distance = we.start_distance; // (no driving line: the road\'s middle)\n',
+              '        if (slot >= -1 && road.length > 0) { // ours: two tidy columns, not the single driving line\n'
+              '            entries[i].line_start.reset(), entries[i].place.reset();\n'
+              '            entries[i].start_distance = actual, entries[i].start_lateral = lateral, entries[i].start_speed = 70.0f / 3.6f;\n'
+              '        } else if (rolling && !p.line && rolling->kind != 6) entries[i].start_distance = we.start_distance; // (no driving line: the road\'s middle)\n')
+
+          # Session: offset the rolling place sideways along the gate, clamped
+          # inside the road width so a narrow sector 3 keeps both columns on it.
+          sub(sc, '            ground_->middle_at(v, point, dir);\n'
+                  '            if (ground_->road_middle(v, start.material, point, middle)) point = middle;\n',
+              '            ground_->middle_at(v, point, dir);\n'
+              '            float width = 0;\n'
+              '            if (ground_->road_middle(v, start.material, point, middle, &width)) point = middle;\n'
+              '            if (e.start_lateral != 0) { // ours: a formation column, right of the middle\n'
+              '                Vec3 left, right;\n'
+              '                ground_->gate_at(v, left, right);\n'
+              '                float sx = right.x - left.x, sz = right.z - left.z;\n'
+              '                const float sl = std::hypot(sx, sz);\n'
+              '                if (sl > 1e-4f) {\n'
+              '                    const float room = width > 3.0f ? std::max(0.8f, width * 0.5f - 2.2f) : 1.15f;\n'
+              '                    const float lat = std::clamp(e.start_lateral, -room, room);\n'
+              '                    point.x += sx / sl * lat, point.z += sz / sl * lat;\n'
+              '                }\n'
+              '            }\n')
+
+          # Formation bookkeeping unwrapped from behind the line: green is
+          # front reaching 0, the safety car is sent in before the real pit
+          # entry on that same scale, and gone just before the leader's line.
+          sub(dc, 'form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s;',
+              'form_s_[i] = s, form_at_[i] = pace_.rolling_sector3 || s > lap * 0.5f ? s - lap : s;')
+          t = open(dc).read()
+          m = re.search(r'^([ \t]*)float entry = lap - 400\.0f;\n', t, re.M)
+          assert m, 'safety entry line not found'
+          ind = m.group(1)
+          t = t[:m.end()] + ind + 'const float green_at = pace_.rolling_sector3 ? 0.0f : lap; // ours\n' + t[m.end():]
+          t2, n = re.subn(r'if \(!safety_in_ && form_at_\[sc\] >= entry - 300\.0f && pit_enter\(sc\)\) safety_in_ = true;',
+                          'if (!safety_in_ && form_at_[sc] >= entry - (pace_.rolling_sector3 ? lap : 0.0f) - 300.0f && pit_enter(sc)) safety_in_ = true;', t, count=1)
+          assert n == 1, 'safety SC-in trigger not found'
+          t = t2.replace('if (front >= lap - 5.0f) safety_gone_ = true;', 'if (front >= green_at - 5.0f) safety_gone_ = true;')
+          assert 'green_at - 5.0f' in t, 'safety gone line not found'
+          t = t.replace('if (front >= lap) forming_ = false;', 'if (front >= green_at) forming_ = false;')
+          assert 'front >= green_at' in t, 'formation end line not found'
+          open(dc, 'w').write(t)
+
+          # Lap counting: rolling green is the first crossing (old 0), so no
+          # extra formation lap in the total or the display, and the full-lap
+          # crossing block must not swallow the first real lap.
+          sub(fc, 'const int lap = std::max(1, r.laps_done + (setup_.formation ? 0 : 1));\n'
+                  '    return setup_.laps > 0 ? std::min(lap, setup_.laps - (setup_.formation ? 1 : 0)) : lap;',
+              'const bool extra = setup_.formation && !setup_.rolling_sector3;\n'
+              '    const int lap = std::max(1, r.laps_done + (extra ? 0 : 1));\n'
+              '    return setup_.laps > 0 ? std::min(lap, setup_.laps - (extra ? 1 : 0)) : lap;')
+          sub(fc, 'if (setup_.formation && old == 1) {',
+              'if (setup_.formation && !setup_.rolling_sector3 && old == 1) {')
+          ROLLSECTOR3
       - name: Steering display Off benar-benar mati (roda GT besar dan ikon kecil)
         run: |
           python3 <<'STEERDISPLAY'
@@ -3300,6 +3623,98 @@ jobs:
           assert 'if (s.steering) { // steering display off: no wheel icon at all' in h, 'small wheel gate not found'
           print('steering display: Off clears hud_state_.steering, big GT wheel and small icon both hidden')
           STEERDISPLAY
+      - name: Lampu semua mobil seterang video, nyala siang juga
+        run: |
+          python3 <<'LAMPVIDEO'
+          import re
+          wc='src/gt4r/app/race_world.cpp'
+          t=open(wc).read(); orig=t
+          # Video reference (Porsche cockpit, dusk/night): a very bright, wide
+          # pool of light far ahead. Every car must shine like that, and the
+          # lamps must work in plain daytime too, not only at night / cycle.
+          # 1) Build EVERY car lit-capable always (was: night course, pace car,
+          #    or the player only), so AI lenses, glows and beams exist by day.
+          old='const int lamp_level = night_ || entry->label == kPaceCar || &e == &setup.entries[0] ? 1 : 0; // ours: player lit-capable for LAMP by day'
+          assert t.count(old)==1,('lamp_level line',t.count(old))
+          t=t.replace(old,'const int lamp_level = 1; // ours: every car lit-capable, day too')
+          # 2) With lamp_level 1 for all, car.lamps_on is true for every AI car
+          #    day and night (beam + glow follow it); the player's LAMP override
+          #    still wins either way, so the player can switch theirs off by day.
+          assert 'car.lamps_on = i == 0 && lamps_override_ >= 0' in t,'lamps_on line not found'
+          # 3) Lens emissive: when the light_lamps loop runs, AI lamps stay on
+          #    instead of following the clock off in daytime.
+          old2='else if (tod_.moving() || lap_tod_) car_visuals_[i]->light_lamps(auto_lamps);'
+          if old2 in t:
+              assert t.count(old2)==1,('light_lamps else',t.count(old2))
+              t=t.replace(old2,'else car_visuals_[i]->light_lamps(true); // ours: all cars lamps on, day too')
+          else:
+              print('light_lamps loop variant not present, lamp_level gate carries it')
+          assert t!=orig
+          open(wc,'w').write(t)
+          # 4) Beam itself, tier3 CinemaLights (old source): brighter than the
+          #    v6 3x boost, wider cone, much farther reach, like the video.
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('car.ray_traced ? 0.0f : 0.04f','car.ray_traced ? 0.0f : 0.02f'), # less dip, reach farther
+           ('const float gain = (car.ray_traced ? 49.5f : 45.0f); // kBeamBoost 3.0',
+            'const float gain = (car.ray_traced ? 82.5f : 75.0f); // ours: video-bright, 5x stock'),
+           ('const float range = car.ray_traced ? 90.0f : 72.0f; // farther',
+            'const float range = car.ray_traced ? 120.0f : 105.0f; // ours: video reach'),
+           ('l.cos_outer = 0.46f; // kSpread wider','l.cos_outer = 0.38f; // ours: video-wide cone'),
+           ('l.cos_inner = 0.79f;','l.cos_inner = 0.68f; // ours: wide bright core'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          # Beams fire whenever lamps are lit (already), which is now every
+          # car day and night; player LAMP off still kills the player beam.
+          assert 'if ((night || car.lamps_on)' in c,'beam condition not found'
+          assert c!=corig
+          open(cs,'w').write(c)
+          print('lampu video: all cars lit day+night, gain 75/82.5, range 105/120, wide cone')
+          LAMPVIDEO
+      - name: Beam lampu jalan di semua mode Lighting (Original/HDR/Full)
+        run: |
+          python3 <<'LAMPALLMODES'
+          wc='src/gt4r/app/race_world.cpp'
+          t=open(wc).read(); orig=t
+          # Why the video beam changed nothing outside Full: add_car_lights
+          # (the tier3 CinemaLights beam, gain 75 / range 105 m from the
+          # previous step) only runs when o.cinema.tier3 is on, and
+          # ReplayEffects::apply sets tier3 only for Lighting & shading =
+          # Full. In Original/HDR the only light on the road was the donor
+          # headlamp pool at the course's own strength, so raising the beam
+          # gain was invisible there.
+          # Fix: in every lighting mode, turn on tier3's dynamic lights
+          # ONLY. PBR, shadow maps, SSGI, atmosphere and ray tracing stay
+          # exactly as the chosen mode had them (off outside Full), so
+          # Original/HDR keep their look apart from the beams themselves.
+          # Full is untouched: tier3 already on, nothing below runs.
+          old='    effects_.apply(o, pose, proj, effect_view_, effect_settings_, far);\n'
+          assert t.count(old)==1,('effects apply anchor',t.count(old))
+          t=t.replace(old,old+
+              '    if (!o.cinema.tier3 && !scene.split) { // ours: headlamp beams in every lighting mode, not only Full\n'
+              '        o.cinema.tier3 = true, o.cinema.dyn_lights = true;\n'
+              '        o.cinema.pbr = o.cinema.shadows = o.cinema.ssgi = o.cinema.atmo = false, o.cinema.rt_mode = 0;\n'
+              '    }\n')
+          # The add_car_lights gate itself must still be the tier3 one this
+          # now satisfies in all modes; fail loudly if the source moved it.
+          assert 'if (o.cinema.tier3 && o.cinema.dyn_lights)' in t,'add_car_lights gate not found'
+          assert 'gt3r::race::add_car_lights(m.cinema_lights, car, o.cinema.night_course, o.cinema.wet_road);' in t,'add_car_lights call not found'
+          # Fallback pool: if the GPU cinema pass is not ready the beam
+          # cannot run, and on day/cycle courses env.headlamp_pool is small
+          # or zero, which read as "no change at all". Floor the pool
+          # strength so the road pool is clearly lit day and night; in
+          # Full it is skipped as before (skip_headlamp_pool), so Full
+          # does not get it twice.
+          old2='sh.headlamps = env.headlamp_pool; // ours: LAMP pool by day too'
+          assert t.count(old2)==1,('headlamp pool line',t.count(old2))
+          t=t.replace(old2,'sh.headlamps = std::max(env.headlamp_pool, 2.5f); // ours: strong pool fallback, day too')
+          assert t!=orig
+          open(wc,'w').write(t)
+          print('beam all modes: tier3 dyn_lights forced outside Full (pbr/shadows/ssgi/atmo/rt off), pool floored at 2.5')
+          LAMPALLMODES
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
