@@ -2804,7 +2804,6 @@ jobs:
       - name: Tyre wear tetap on setelah suspend/resume
         run: |
           python3 <<'WEARSUSPEND'
-          import re
           r = 'src/gt4r/app/screen_race.cpp'
           t = open(r).read()
           # A resumed race is rebuilt from the checkpoint shell with
@@ -3277,6 +3276,29 @@ jobs:
           assert t!=orig
           open(wc,'w').write(t)
           LAMPUV6
+      - name: Steering display Off benar-benar mati (roda GT besar dan ikon kecil)
+        run: |
+          python3 <<'STEERDISPLAY'
+          import re
+          r = 'src/gt4r/app/screen_race.cpp'
+          c = 'src/gt4r/app/race_hud.cpp'
+          t = open(r).read()
+          # The early HUD step removed the game's Off gate ("without the game's
+          # steering-display option"), so hud_state_.steering was always set from the
+          # player's input. Both wheel pictures check that optional: the big GT wheel
+          # at the bottom middle (draw_steering, replay_sign_gtforce) and the small
+          # wheel in the custom HUD (draw_ir). Restore the gate: Off clears the
+          # optional, so neither picture is drawn; On keeps it and the small panel.
+          old = 'if (hud_state_.steering) hud_state_.driver_view = hud_state_.hybrid = false;'
+          assert 'hud_state_.steering.reset()' not in t, 'steering Off gate already present'
+          assert t.count(old) == 1, (old, t.count(old))
+          t = t.replace(old, 'if (!d.steering) hud_state_.steering.reset();\n                else if (hud_state_.steering) hud_state_.driver_view = hud_state_.hybrid = false;')
+          open(r, 'w').write(t)
+          h = open(c).read()
+          assert 'impl_->draw_steering(s)' in h and 's.steering' in h, 'big GT wheel gate not found'
+          assert 'if (s.steering) { // steering display off: no wheel icon at all' in h, 'small wheel gate not found'
+          print('steering display: Off clears hud_state_.steering, big GT wheel and small icon both hidden')
+          STEERDISPLAY
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
