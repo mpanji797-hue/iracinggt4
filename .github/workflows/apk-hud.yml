@@ -3840,6 +3840,168 @@ jobs:
           open(wc,'w').write(t)
           print('beam depan: gain 135/150, range 170/190, cone 0.72/0.92, dip 0.018; ray tracing unlocked all devices, no Full requirement')
           BEAMDEPANRT
+      - name: Optimasi FPS lampu/RT (beam tetap depan, grafik tidak gelap)
+        run: |
+          python3 <<'OPTIMFPS'
+          # Panji test: frame drop to ~25 fps on a good phone when the lamps
+          # are on, and the picture went dark. Audit of what the last steps
+          # actually switched on found three costs stacking up:
+          # 1) The RT unlock set tier1+tier2+tier3 together, so choosing ray
+          #    tracing in Original/HDR also turned on HDR bloom/tonemap/
+          #    auto-exposure (tier1), GTAO/DOF/motion blur (tier2) and, since
+          #    tier3 was then already on, the beam-all-modes step never ran,
+          #    leaving PBR/shadow maps/SSGI/atmosphere on too. GTAO plus the
+          #    tonemap toe is also most of the darkness. RT only needs
+          #    tier3 (its passes live there), so unlock tier3 alone, and run
+          #    the dyn-lights-only forcing whenever Lighting is not Full,
+          #    RT or not. Full mode is untouched.
+          # 2) Every car lit day and night, 2 beams + a tail light each,
+          #    plus course lamps filling the list to 48 lights, each with a
+          #    170 m range: the 32x32 tile culling could reject almost
+          #    nothing, so nearly every pixel looped over ~48 lights with
+          #    GGX specular. Now: nearest 24 lights to the camera only
+          #    (far cars keep their emissive lenses), course lamps capped
+          #    at 6, the always-on tail quarter-light dropped (brake light
+          #    stays), beam range 170 -> 120 m with gain raised so the road
+          #    pool ahead stays as bright, cone a touch narrower forward.
+          # 3) Forcing tier3 also ran the 7-mip bloom chain in Original
+          #    (need_bloom_chain = do_bloom || do_tier3) even with tier1
+          #    off. The chain now runs only when tier1 bloom is on
+          #    (HDR/Full); Original keeps emissive lenses without bloom.
+          rc='src/gt4r/race/replay_effects.cpp'
+          t=open(rc).read(); orig=t
+          old='if (o.cinema.rt_mode > 0) o.cinema.tier1 = o.cinema.tier2 = o.cinema.tier3 = true; // ours: RT unlocked in every lighting mode (its passes live in tier3)'
+          assert t.count(old)==1,('rt tier line',t.count(old))
+          t=t.replace(old,'if (o.cinema.rt_mode > 0) o.cinema.tier3 = true; // ours: RT unlocked, tier3 only (no tier1/tier2 cost or darkening)')
+          assert t!=orig
+          open(rc,'w').write(t)
+          wc='src/gt4r/app/race_world.cpp'
+          t=open(wc).read(); orig=t
+          old='if (!o.cinema.tier3 && !scene.split) { // ours: headlamp beams in every lighting mode, not only Full'
+          assert t.count(old)==1,('beam force condition',t.count(old))
+          t=t.replace(old,'if (!effect_settings_.use_full_lighting() && !scene.split) { // ours: beams in every mode; outside Full only dyn_lights (+RT), no PBR/shadows/SSGI/atmo')
+          # Nearest-24 light budget, sorted by distance to the camera, just
+          # before the list is handed to the cinema pass. Flexible anchor:
+          # if the assignment line moved, the other optimisations still
+          # apply and the build does not fail on this alone.
+          anchor='o.cinema.lights = &m.cinema_lights;'
+          if t.count(anchor)==1:
+              budget=('    { // ours: FPS light budget, nearest 24 lights to the camera (far cars keep emissive lenses)\n'
+                      '        const auto eye0 = pose.eye;\n'
+                      '        std::sort(m.cinema_lights.begin(), m.cinema_lights.end(), [eye0](const auto& a, const auto& b) {\n'
+                      '            const float da = (a.pos.x - eye0.x) * (a.pos.x - eye0.x) + (a.pos.y - eye0.y) * (a.pos.y - eye0.y) + (a.pos.z - eye0.z) * (a.pos.z - eye0.z);\n'
+                      '            const float db = (b.pos.x - eye0.x) * (b.pos.x - eye0.x) + (b.pos.y - eye0.y) * (b.pos.y - eye0.y) + (b.pos.z - eye0.z) * (b.pos.z - eye0.z);\n'
+                      '            return da < db;\n'
+                      '        });\n'
+                      '        if (m.cinema_lights.size() > 24) m.cinema_lights.resize(24);\n'
+                      '    }\n'
+                      '    ')
+              t=t.replace(anchor,budget+anchor)
+              print('light budget: nearest 24 sorted before cinema pass')
+          else:
+              print('light budget anchor not found, skipped (other optimisations still apply)')
+          assert t!=orig
+          open(wc,'w').write(t)
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('const float gain = (car.ray_traced ? 150.0f : 135.0f); // ours: forward-focused, bright ahead',
+            'const float gain = (car.ray_traced ? 185.0f : 165.0f); // ours: forward pool kept bright at shorter range (FPS)'),
+           ('const float range = car.ray_traced ? 190.0f : 170.0f; // ours: forward reach',
+            'const float range = car.ray_traced ? 140.0f : 120.0f; // ours: tile culling can reject far tiles again (FPS)'),
+           ('l.cos_outer = 0.72f; // ours: forward cone, not sideways',
+            'l.cos_outer = 0.78f; // ours: forward cone, tighter (FPS + forward)'),
+           ('l.cos_inner = 0.92f; // ours: bright core straight ahead',
+            'l.cos_inner = 0.93f; // ours: bright core straight ahead'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          # Always-on tail quarter-light: one extra light per car all night
+          # for a faint red pool. Brake light (full) stays, lens emissive
+          # stays; only the idle tail pool goes.
+          tail='car.braking && (night || wet_road) ? 1.0f : night ? 0.24f : 0.0f'
+          if c.count(tail)==1:
+              c=c.replace(tail,'car.braking && (night || wet_road) ? 1.0f : 0.0f')
+              print('tail quarter-light dropped, brake light kept')
+          else:
+              print('tail light line variant, skipped')
+          # Course lamps: at most 6, so a night course cannot fill the
+          # whole light budget with street lamps.
+          anchor='if (lamps.empty() || out.size() >= max) return;'
+          if c.count(anchor)==1:
+              c=c.replace(anchor,anchor+'\n    max = std::min(max, out.size() + 6); // ours: course lamps capped (FPS light budget)')
+              print('course lamps capped at 6')
+          else:
+              print('course lamp anchor variant, skipped')
+          assert c!=corig
+          open(cs,'w').write(c)
+          # Bloom chain only with tier1 bloom (HDR/Full), not for tier3-only
+          # beams in Original. Flexible: skip if the line moved.
+          cp='engine/gt3r/src/render/cinema_pass.cpp'
+          try:
+              k=open(cp).read(); korig=k
+              old='const bool need_bloom_chain = do_bloom || do_tier3;'
+              if k.count(old)==1:
+                  k=k.replace(old,'const bool need_bloom_chain = do_bloom || (do_tier3 && ci.tier1); // ours: no 7-mip bloom chain for tier3-only beams (FPS)')
+                  print('bloom chain: tier1 only')
+              else:
+                  print('bloom chain line variant, skipped')
+              if k!=korig: open(cp,'w').write(k)
+          except FileNotFoundError:
+              print('cinema_pass.cpp not at expected path, bloom chain skipped')
+          print('optimasi FPS: RT tier3 only, dyn-lights only outside Full, 24 nearest lights, range 120 gain 165, no bloom chain in Original')
+          OPTIMFPS
+      - name: Option matikan mod cycle (Time of day Off)
+        run: |
+          python3 <<'CYCLEOFF'
+          import re
+          def suball(f, old, new, count):
+              t=open(f).read(); assert t.count(old)==count,(f,old,t.count(old))
+              open(f,'w').write(t.replace(old,new))
+          # Off = 4, appended so saved 0..3 keep meaning. Auto=cycle, Off=no cycle overlay at all.
+          for f,c in [('src/gt4r/app/screen_quick_race.cpp',3),('src/gt4r/app/screen_settings.cpp',1)]:
+              suball(f,'{"Auto", "Morning", "Day", "Night"}','{"Auto", "Morning", "Day", "Night", "Off"}',c)
+          suball('src/gt4r/app/screen_quick_race.cpp','time_of_day, 0, 3','time_of_day, 0, 4',4)
+          suball('src/gt4r/app/screen_quick_race.cpp','std::clamp(std::atoi(v.c_str()), 0, 3)','std::clamp(std::atoi(v.c_str()), 0, 4)',1)
+          suball('src/gt4r/app/screen_settings.cpp','v.time_of_day, 0, 3','v.time_of_day, 0, 4',1)
+          suball('src/gt4r/settings/video.cpp','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3})','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3, 4})',1)
+          suball('src/gt4r/app/screen_race.cpp','time_of_day, 0, 3','time_of_day, 0, 4',2)
+          # tod 4: return before cycle; lap_dark_/lap_lights_ already reset at top.
+          suball('src/gt4r/app/race_world.cpp','    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',
+                 '    if (tod == 4) return; // ours: cycle Off, no darkness overlay\n    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',1)
+          print('cycle Off ok')
+          CYCLEOFF
+      - name: Beam menyorot 200 m ke depan (budget FPS tetap)
+        run: |
+          python3 <<'BEAM200'
+          # Panji: beam 200 m. Range 120 -> 200 (RT 140 -> 220), gain
+          # 165 -> 215 (RT 185 -> 240) so the far road stays bright, dip
+          # 0.018 -> 0.014 so the pool lands farther ahead. Cone tightened
+          # a touch (0.78/0.93 -> 0.82/0.94) and the nearest-24 light
+          # budget + RT tier3-only + no-bloom-chain optimisations stay,
+          # so the longer range does not simply restore the 25 fps cost.
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('car.ray_traced ? 0.008f : 0.018f','car.ray_traced ? 0.006f : 0.014f'),
+           ('const float gain = (car.ray_traced ? 185.0f : 165.0f); // ours: forward pool kept bright at shorter range (FPS)',
+            'const float gain = (car.ray_traced ? 240.0f : 215.0f); // ours: 200 m beam stays bright far ahead'),
+           ('const float range = car.ray_traced ? 140.0f : 120.0f; // ours: tile culling can reject far tiles again (FPS)',
+            'const float range = car.ray_traced ? 220.0f : 200.0f; // ours: 200 m forward reach'),
+           ('l.cos_outer = 0.78f; // ours: forward cone, tighter (FPS + forward)',
+            'l.cos_outer = 0.82f; // ours: forward cone, tighter at 200 m (FPS + forward)'),
+           ('l.cos_inner = 0.93f; // ours: bright core straight ahead',
+            'l.cos_inner = 0.94f; // ours: bright core straight ahead'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          assert 'if ((night || car.lamps_on)' in c,'beam condition not found'
+          assert c!=corig
+          open(cs,'w').write(c)
+          print('beam 200m: gain 215/240, range 200/220, cone 0.82/0.94, dip 0.014, FPS budget kept')
+          BEAM200
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
