@@ -3970,8 +3970,11 @@ jobs:
           suball('src/gt4r/settings/video.cpp','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3})','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3, 4})',1)
           suball('src/gt4r/app/screen_race.cpp','time_of_day, 0, 3','time_of_day, 0, 4',2)
           # tod 4: return before cycle; lap_dark_/lap_lights_ already reset at top.
-          suball('src/gt4r/app/race_world.cpp','    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',
-                 '    if (tod == 4) return; // ours: cycle Off, no darkness overlay\n    constexpr float kDark[3] = {0.18f, 0.0f, 0.84f}; // morning, day, night\n',1)
+          # Anchor is the line AFTER the lampu v6 step rewrote it (0.84 -> 0.78
+          # plus its comment, trailing original comment kept): searching for
+          # the pre-v6 0.84 line found nothing and failed the build here.
+          suball('src/gt4r/app/race_world.cpp','    constexpr float kDark[3] = {0.18f, 0.0f, 0.78f}; // ours: mod lampu v6 kNightLift 1.35, night scenery brighter // morning, day, night\n',
+                 '    if (tod == 4) return; // ours: cycle Off, no darkness overlay\n    constexpr float kDark[3] = {0.18f, 0.0f, 0.78f}; // ours: mod lampu v6 kNightLift 1.35, night scenery brighter // morning, day, night\n',1)
           print('cycle Off ok')
           CYCLEOFF
       - name: Beam menyorot 200 m ke depan (budget FPS tetap)
