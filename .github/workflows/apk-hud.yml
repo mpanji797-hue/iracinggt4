@@ -3755,6 +3755,91 @@ jobs:
           open(wc,'w').write(t)
           print('beam cockpit: gain 110/121, range 140/160, cone 0.28/0.52, dip 0.01, pool floor 4.0')
           LAMPCOCKPIT
+      - name: Beam fokus ke depan (bukan melebar ke pinggir) + ray tracing unlock semua device
+        run: |
+          python3 <<'BEAMDEPANRT'
+          # Panji test of the cockpit-wide beam: it spread sideways instead
+          # of shining forward. The cone was the problem: cos_outer 0.28 is
+          # a ~74 degree half-angle, so most of the light went to the sides
+          # of the road. Focus it forward again, narrower than stock even:
+          # outer cos 0.28 -> 0.72 (~44 deg), bright core 0.52 -> 0.92
+          # (~23 deg), so the two lamp beams overlap ahead of the car.
+          # Range 140 -> 170 m and gain 110 -> 135 keep the far road lit
+          # now that the light is concentrated forward; dip 0.01 -> 0.018
+          # lands the bright pool on the road ahead (visible from cockpit)
+          # instead of shooting almost level into the distance.
+          # Side benefit: cos_outer above 0.4 also puts the headlamp cones
+          # back into the ray-traced shadow pass (cinema_pass only takes
+          # cones with cos_outer > 0.4), which the wide cone had dropped.
+          cs='engine/gt3r/src/race/cinema_scene.cpp'
+          c=open(cs).read(); corig=c
+          reps=[
+           ('car.ray_traced ? 0.0f : 0.01f','car.ray_traced ? 0.008f : 0.018f'), # pool lands on the road ahead
+           ('const float gain = (car.ray_traced ? 121.0f : 110.0f); // ours: cockpit-bright, road visible ahead',
+            'const float gain = (car.ray_traced ? 150.0f : 135.0f); // ours: forward-focused, bright ahead'),
+           ('const float range = car.ray_traced ? 160.0f : 140.0f; // ours: cockpit reach',
+            'const float range = car.ray_traced ? 190.0f : 170.0f; // ours: forward reach'),
+           ('l.cos_outer = 0.28f; // ours: cockpit-wide cone','l.cos_outer = 0.72f; // ours: forward cone, not sideways'),
+           ('l.cos_inner = 0.52f; // ours: wider bright core','l.cos_inner = 0.92f; // ours: bright core straight ahead'),
+          ]
+          for a,b in reps:
+              assert c.count(a)==1,(a,c.count(a))
+              c=c.replace(a,b)
+          assert 'if ((night || car.lamps_on)' in c,'beam condition not found'
+          assert c!=corig
+          open(cs,'w').write(c)
+          # Ray tracing unlock: the option was locked unless the device ran
+          # the cinema passes (Vulkan/Metal, not OpenGL ES) AND Lighting &
+          # shading was Full. Unlock the row on every device, drop the
+          # Full-lighting requirement from rt_mode(), and when RT is chosen
+          # turn on the tiers its passes live in, whatever lighting mode
+          # was picked, so the choice actually takes effect in Original
+          # and HDR too. The passes themselves still need a Vulkan/Metal
+          # GPU (prepare_cinema builds SPIRV/MSL pipelines); on an OpenGL
+          # ES-only device the option can be chosen and saved, but the RT
+          # passes cannot run and the picture falls back to normal.
+          ss='src/gt4r/app/screen_settings.cpp'
+          t=open(ss).read(); orig=t
+          old='            const bool full_ls = app.effect_settings().use_full_lighting();\n'
+          assert t.count(old)==1,('full_ls line',t.count(old))
+          t=t.replace(old,'            [[maybe_unused]] const bool full_ls = app.effect_settings().use_full_lighting(); // ours: RT no longer needs Full\n')
+          old='            rt.enabled = cinema_ok && full_ls;\n'
+          assert t.count(old)==1,('rt enabled line',t.count(old))
+          t=t.replace(old,'            rt.enabled = true; // ours: ray tracing unlocked on every device\n')
+          old2=('            if (!note.empty()) rt.tag = note;\n'
+                '            else if (!full_ls) rt.tag = "needs Full lighting";\n')
+          assert t.count(old2)==1,('rt tag lines',t.count(old2))
+          t=t.replace(old2,'            rt.tag = "unlocked, heavy"; // ours\n')
+          assert t!=orig
+          open(ss,'w').write(t)
+          rh='src/gt4r/race/replay_effects.h'
+          t=open(rh).read(); orig=t
+          old='int rt_mode() const { return use_full_lighting() ? int(ray_tracing) : 0; }'
+          assert t.count(old)==1,('rt_mode line',t.count(old))
+          t=t.replace(old,'int rt_mode() const { return int(ray_tracing); } // ours: unlocked, no Full lighting required')
+          old='bool use_engine_passes() const { return use_hdr() || use_volumetric_spray(); }'
+          assert t.count(old)==1,('use_engine_passes line',t.count(old))
+          t=t.replace(old,'bool use_engine_passes() const { return use_hdr() || use_volumetric_spray() || ray_tracing != RayTracing::Off; } // ours: prepare RT pipelines early')
+          assert t!=orig
+          open(rh,'w').write(t)
+          rc='src/gt4r/race/replay_effects.cpp'
+          t=open(rc).read(); orig=t
+          old='    o.cinema.rt_mode = s.rt_mode();\n'
+          assert t.count(old)==1,('rt_mode apply anchor',t.count(old))
+          t=t.replace(old,old+'    if (o.cinema.rt_mode > 0) o.cinema.tier1 = o.cinema.tier2 = o.cinema.tier3 = true; // ours: RT unlocked in every lighting mode (its passes live in tier3)\n')
+          assert t!=orig
+          open(rc,'w').write(t)
+          # The beam-all-modes step zeroes rt_mode when it forces dyn_lights
+          # outside Full; keep the player's RT choice there instead.
+          wc='src/gt4r/app/race_world.cpp'
+          t=open(wc).read(); orig=t
+          old='o.cinema.pbr = o.cinema.shadows = o.cinema.ssgi = o.cinema.atmo = false, o.cinema.rt_mode = 0;'
+          assert t.count(old)==1,('beam all modes rt line',t.count(old))
+          t=t.replace(old,'o.cinema.pbr = o.cinema.shadows = o.cinema.ssgi = o.cinema.atmo = false, o.cinema.rt_mode = effect_settings_.rt_mode(); // ours: keep unlocked RT choice')
+          assert t!=orig
+          open(wc,'w').write(t)
+          print('beam depan: gain 135/150, range 170/190, cone 0.72/0.92, dip 0.018; ray tracing unlocked all devices, no Full requirement')
+          BEAMDEPANRT
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
