@@ -3963,7 +3963,9 @@ jobs:
           for f,c in [('src/gt4r/app/screen_quick_race.cpp',3),('src/gt4r/app/screen_settings.cpp',1)]:
               suball(f,'{"Auto", "Morning", "Day", "Night"}','{"Auto", "Morning", "Day", "Night", "Off"}',c)
           suball('src/gt4r/app/screen_quick_race.cpp','time_of_day, 0, 3','time_of_day, 0, 4',4)
-          suball('src/gt4r/app/screen_quick_race.cpp','std::clamp(std::atoi(v.c_str()), 0, 3)','std::clamp(std::atoi(v.c_str()), 0, 4)',1)
+          # unique anchor: the same clamp pattern also loads difficulty (0..3, must stay)
+          suball('src/gt4r/app/screen_quick_race.cpp','time_of_day = std::clamp(std::atoi(v.c_str()), 0, 3)','time_of_day = std::clamp(std::atoi(v.c_str()), 0, 4)',1)
+          assert open('src/gt4r/app/screen_quick_race.cpp').read().count('difficulty = std::clamp(std::atoi(v.c_str()), 0, 3)')==1,'difficulty clamp must stay 0..3'
           suball('src/gt4r/app/screen_settings.cpp','v.time_of_day, 0, 3','v.time_of_day, 0, 4',1)
           suball('src/gt4r/settings/video.cpp','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3})','v.time_of_day = step_of(std::atoi(t->c_str()), {0, 1, 2, 3, 4})',1)
           suball('src/gt4r/app/screen_race.cpp','time_of_day, 0, 3','time_of_day, 0, 4',2)
@@ -4002,6 +4004,40 @@ jobs:
           open(cs,'w').write(c)
           print('beam 200m: gain 215/240, range 200/220, cone 0.82/0.94, dip 0.014, FPS budget kept')
           BEAM200
+      - name: Rolling start benar-benar di sektor 3 (seluruh barisan)
+        run: |
+          python3 <<'ROLLSECTOR3FIX'
+          wc = 'src/gt4r/app/race_world.cpp'
+          t = open(wc).read(); orig = t
+          # Why it read as sector 2: only the LEADER stood at the start of
+          # sector 3; every row behind him (the player included, on a big
+          # field 150 m+ of rows) was still in sector 2, so the start the
+          # player saw was a sector-2 start. Also the boundary used was
+          # sectors[1]; the start of the last sector is the LAST split
+          # point, whatever the split list holds.
+          # Fix: boundary = last split (two thirds where a course/mod map
+          # has no splits, the same thirds the HUD sectors use), and the
+          # whole field is shifted forward by its own length + 20 m so
+          # even the last row spawns inside sector 3, two tidy columns
+          # as before, safety car 12 m ahead of the leader. The shift is
+          # capped so at least 220 m of formation run to the line stays
+          # on a short course (there the tail may still spill, unavoidably).
+          old = ('    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3\n'
+                 '    if (r.sectors.size() >= 2 && r.sectors[1] > road.length * 0.25f && r.sectors[1] < road.length - 50.0f) sector3 = r.sectors[1];\n')
+          assert t.count(old) == 1, ('sector3 anchor', t.count(old))
+          new = ('    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3, the last sector\n'
+                 '    if (!r.sectors.empty() && r.sectors.back() > road.length * 0.4f && r.sectors.back() < road.length - 50.0f) sector3 = r.sectors.back();\n'
+                 '    int rolling_last = 0;\n'
+                 '    for (const auto& e : setup_.entries) rolling_last = std::max(rolling_last, e.rolling_slot);\n'
+                 '    const float field_len = float(rolling_last / 2) * 10.0f + float(rolling_last % 2) * 5.0f;\n'
+                 '    sector3 += std::clamp(field_len + 20.0f, 0.0f, std::max(0.0f, road.length - sector3 - 220.0f)); // ours: whole field inside sector 3\n')
+          t = t.replace(old, new)
+          # The placement that consumes it must still be the rolling one.
+          assert 'const float actual = sector3 + (slot < 0 ? 12.0f' in t, 'rolling placement not found'
+          assert t != orig
+          open(wc, 'w').write(t)
+          print('rolling sector 3: last-split boundary, whole field shifted inside sector 3')
+          ROLLSECTOR3FIX
       - name: Kunci tanda tangan tetap (biar APK bisa di-update)
         run: |
           mkdir -p "$HOME/.android"
