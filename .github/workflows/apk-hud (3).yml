@@ -1,0 +1,1061 @@
+name: apk-hud
+on:
+  push:
+    branches: [hud]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sxdot/GT4-SpecII-Revisited
+          ref: 299442d7978699b017c05b54412c26db28a913fd # GT4 R-Spec 1.2.0-rc1
+          submodules: recursive
+      - name: Lap formasi 2 baris (tombol di Options)
+        run: |
+          python3 <<'FORMASI'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh = 'src/gt4r/app/race_world.h'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The switch: Options, "Formation lap" (config.ini [video] formation_lap, off to begin with).
+          import re
+          t = open(vh).read()
+          m = re.search(r'^.*race_display_mod;.*\n', t, re.M) or re.search(r'^.*\bshow_fps = false;.*\n', t, re.M)
+          assert m, 'video.h formation anchor not found'
+          open(vh, 'w').write(t[:m.end()] + '    bool formation_lap = false; // ours\n' + t[m.end():])
+          after(vc, '    v.show_fps = flag(c, "show_fps", v.show_fps);\n', '    v.formation_lap = flag(c, "formation_lap", v.formation_lap);\n')
+          after(vc, '    on_off("show_fps", show_fps, was.show_fps);\n', '    on_off("formation_lap", formation_lap, was.formation_lap);\n')
+          before(opt, '        rows_.choice("Frame rate counter"', '        rows_.choice("Formation lap", {"Off", "On"}, v.formation_lap, [set](size_t i) { set([&](auto& n) { n.formation_lap = i == 1; }); });\n')
+
+          # The computer drivers: one lap in two columns before the race is on.
+          after(dh, '    bool standing_start = true;', ' bool formation = false; //')
+          before(dh, '    bool hold_rolling(size_t car);', '    bool forming() const { return forming_; }\n')
+          after(dh, '    u8 limit_player_ = 0, limit_computer_ = 0;', '''
+              bool forming_ = false, formation_armed_ = false;
+              std::vector<float> form_s_, form_at_; // each car's distance along the lap; from the line, unwrapped
+              std::vector<size_t> form_order_;      // the cars by their places in the formation
+              std::vector<int> form_slot_;          // each car's place in it
+              float form_side_ = -1.15f;             // the first column's metres from the line, + right
+              void formation_step();
+              void formation_drive(Driver& d, race::CarInput& in);''')
+
+          before(dc, 'void Field::step(Session& session, std::span<race::CarInput> inputs, int keep, u32 count) {', '''// Arranged during the start's countdown; on until the first car has done a lap and is back at the line.
+          void Field::formation_step() {
+              const size_t n = drivers_.size();
+              const float lap = lines_.lap();
+              if (!pace_.formation || n < 2 || !(lap > 0)) return;
+              if (!formation_armed_) {
+                  formation_armed_ = forming_ = true;
+                  form_s_.resize(n), form_at_.resize(n), form_order_.resize(n), form_slot_.resize(n);
+                  for (size_t i = 0; i < n; ++i) {
+                      const float s = course_s(i).host();
+                      form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s, form_order_[i] = i;
+                  }
+                  std::stable_sort(form_order_.begin(), form_order_.end(), [&](size_t a, size_t b) { return form_at_[a] > form_at_[b]; });
+                  for (size_t k = 0; k < n; ++k) form_slot_[form_order_[k]] = int(k);
+                  // The first two keep the sides they stand on.
+                  const ex::Car &a = session_->record(form_order_[0]), &b = session_->record(form_order_[1]);
+                  const float across = (a.pos.x.host() - b.pos.x.host()) * b.lat.x.host() + (a.pos.y.host() - b.pos.y.host()) * b.lat.y.host();
+                  form_side_ = across > 0 ? 1.15f : -1.15f;
+                  if (hold_count_ > 0) return;
+              }
+              if (!forming_) return;
+              float front = -lap;
+              for (size_t i = 0; i < n; ++i) {
+                  const float s = course_s(i).host();
+                  float moved = s - form_s_[i];
+                  if (moved < -lap * 0.5f) moved += lap;
+                  else if (moved > lap * 0.5f) moved -= lap;
+                  form_s_[i] = s, form_at_[i] += moved;
+                  front = std::max(front, form_at_[i]);
+              }
+              if (front >= lap) forming_ = false;
+          }
+
+          // Each car's pedals to hold its place: rows 9.5 m apart, the second column half a car behind the first; the
+          // first car at 70 km/h so the others (at most 80) can close up.
+          void Field::formation_drive(Driver& d, race::CarInput& in) {
+              const size_t i = d.car;
+              if (i >= form_slot_.size()) return;
+              if (d.state != 0) { // (getting out of trouble: its driver's way, gently)
+                  in.throttle = std::min(in.throttle, 0.4f);
+                  return;
+              }
+              const int slot = form_slot_[i];
+              const float speed = session_->record(i).speed.host();
+              float want = 70 / 3.6f;
+              if (slot > 0) {
+                  const size_t first = form_order_[0];
+                  const float err = form_at_[first] - (float(slot / 2) * 10.0f + float(slot % 2) * 5.0f) - form_at_[i];
+                  want = std::clamp(session_->record(first).speed.host() + 0.8f * err, 0.0f, 90 / 3.6f);
+              }
+              if (slot >= 2) { // (never into the car ahead in its column)
+                  const size_t ahead = form_order_[size_t(slot - 2)];
+                  if (form_at_[ahead] - form_at_[i] - 4.5f < 3.0f) want = std::min(want, std::max(0.0f, session_->record(ahead).speed.host() + 0.5f));
+              }
+              want = std::min(want, std::max(std::min(d.v_cur.host(), d.v_next.host()) * 1.2f, 12.0f)); // (the corners' speeds, formation pace)
+              const float dv = want - speed;
+              float throttle = std::clamp(0.35f + 0.35f * dv, 0.0f, 1.0f);
+              float brake = dv < -2.0f ? std::clamp((-dv - 2.0f) * 0.12f, 0.0f, 0.7f) : 0.0f;
+              if (want < 0.5f) brake = std::max(brake, 0.4f);
+              if (brake > 0) throttle = 0;
+              in.throttle = throttle, in.brake = brake, in.reverse = false;
+              d.applied_throttle = throttle;
+          }
+
+          ''')
+          after(dc, '    hold_count_ = count;\n', '    formation_step();\n')
+          after(dc, '// (F +0x466: the B-spec car 1)\n    in.shift_lock = u8(d.shift_lock);\n', '    if (forming_ && hold_count_ == 0) formation_drive(d, in);\n')
+          # (the player's car is driven too while it lasts)
+          sub(dc, 'return (d.control == 0 && d.kind == 0) || int(d.car) == keep;', 'return !forming_ && ((d.control == 0 && d.kind == 0) || int(d.car) == keep);')
+          sub(dc, 'if (d.control == 0 && (d.kind == 0 || c.hold != 0)) return;', 'if (!forming_ && d.control == 0 && (d.kind == 0 || c.hold != 0)) return;')
+          sub(dc, 'if ((d.control == 1 || d.control == 2 || d.kind != 0) && slew) steer_to(d, tgt);', 'if ((forming_ || d.control == 1 || d.control == 2 || d.kind != 0) && slew) steer_to(d, tgt);')
+          after(dc, '    if (d.line < 0) return;\n', '''    if (forming_ && d.state == 0 && d.line != CourseLines::kMain) request_line(d, CourseLines::kMain, true);
+          ''')
+          before(dc, '    d.aim_x = c.pos.x + ax, d.aim_y = c.pos.y + ay;\n', '''    if (forming_ && d.state == 0 && d.car < form_slot_.size()) { // its column, in place of the racing offset
+                  if (t.offset_flags) ax = ax - d.offset * c.lat.x, ay = ay - d.offset * c.lat.y;
+                  d.offset = F(form_slot_[d.car] % 2 ? -form_side_ : form_side_);
+                  ax = ax + d.offset * c.lat.x;
+                  ay = ay + d.offset * c.lat.y;
+              }
+          ''')
+          sub(dc, 'if (!band_.on || n == 0) return;', 'if (!band_.on || n == 0 || forming_) return;')
+          sub(dc, 'if (5000 + 100 * rank < s32(clock_ / 3) && !pace_.strip) traffic(d);', 'if (!forming_ && 5000 + 100 * rank < s32(clock_ / 3) && !pace_.strip) traffic(d);')
+          after(wh, '    bool computer_drivers() const { return field_ != nullptr; }\n', '    bool forming() const { return field_ && field_->forming(); }\n')
+
+          # The laps: one more for the formation, not counted on the display and without a lap time.
+          after(fh, '    bool player_clock = false;\n', '    bool formation = false; // the first lap is the formation lap\n')
+          sub(fc, 'const int lap = std::max(1, r.laps_done + 1);\n    return setup_.laps > 0 ? std::min(lap, setup_.laps) : lap;',
+              'const int lap = std::max(1, r.laps_done + (setup_.formation ? 0 : 1));\n    return setup_.laps > 0 ? std::min(lap, setup_.laps - (setup_.formation ? 1 : 0)) : lap;')
+          after(fc, '    r.laps_done += 1;\n    r.line_ms = t;\n', '    if (setup_.formation && old == 1) {\n        r.base_ms = t;\n        return;\n    }\n')
+
+          # The race: ordinary offline races alone.
+          after(r, '    int start_kind = 0;        // a rolling start\'s kind (3 a free run\'s; 0 by its distance)\n', '    bool formation = false;    // ours: a formation lap first\n')
+          after(r, '        ws.pace.random_spread = setup.conductor == race::Conductor::Other;\n', '''        setup_.formation = app.video().formation_lap && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&
+                             !setup.world_record && setup.skip == 0 && setup.cars > 1 && setup.laps > 0 &&
+                             setup.start != race::StartType::None && !(app.db() && app.db()->prologue()) &&
+                             setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&
+                             setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&
+                             setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest";
+                  if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;
+                  ws.pace.formation = setup_.formation;
+          ''')
+          sub(r, '            if (setup.start == race::StartType::Rolling) {\n', '            if (!setup_.formation && setup.start == race::StartType::Rolling) {\n')
+          sub(r, '        fs.laps = setup_.laps;\n', '        fs.formation = setup_.formation;\n        fs.laps = setup_.laps + (setup_.formation ? 1 : 0);\n')
+          # CAM works at once (no opening TV cameras).
+          after(r, '    bool opening_tv() const {\n', '        if (setup_.formation) return false;\n')
+          sub(r, 'auto_drive = auto_drive || flow_.player_finished() || handing_over();', 'auto_drive = auto_drive || flow_.player_finished() || handing_over() || world_->forming();')
+
+          # The display: the stock status line says FORMATION while it lasts
+          # (no new display; the safety-car step below renames it SAFETY CAR).
+          after(r, '        if (h.hybrid) h.status.clear(), h.status_opacity = 0, h.status_red = false, h.wrong_way = false;\n',
+              '        if (!replaying_ && !menu_scene_ && world_->forming()) h.status = "FORMATION", h.status_opacity = 1, h.status_red = false; // ours: formation status\n')
+          FORMASI
+      - name: Grid formasi mengikuti arah track (semua map)
+        run: |
+          python3 <<'GRIDTRACK'
+          # Places past the course's own grid (a field wider than the grid, e.g. >10 cars
+          # at Le Mans) used to be put in a straight line backwards from the first grid
+          # place, with the first place's heading: on a start straight that bends (Ford
+          # chicane behind the Le Mans grid) the back rows landed off the road, inside
+          # the buildings, and stuck there. Extension places now follow the course:
+          # the same two columns as the original grid (each column's lateral offset and
+          # stagger kept), one row spacing per row measured from the original grid,
+          # walked backwards along the road in small steps so the anchor stays on the
+          # same stretch of road around the bend, heading along the track there.
+          # Applies to every course, not just Le Mans; places on the original grid are
+          # untouched.
+          f = 'src/gt4r/sim/session.cpp'
+          t = open(f).read()
+          old = """        } else if (size_t(want) >= places.size()) {
+                      at = places[0];
+                      const float back = 8.0f * float(want);
+                      at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                      GroundHit h;
+                      if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                  }
+                  """
+          assert t.count(old) == 1, ('session.cpp extension place', t.count(old))
+          new = """        } else if (size_t(want) >= places.size()) {
+                      // (ours: an extension place past the road's grid follows the course back
+                      // from the original grid, in its column, instead of a straight line back
+                      // from the first place into whatever stands behind the start)
+                      at = places[size_t(want) % places.size()];
+                      const course::Runway::Place& ref = places[places.size() >= 2 ? size_t(want) % 2 : 0];
+                      float v_ref = 0;
+                      if (road_->length > 0 && ground_->distance_along(ref.pos, v_ref)) {
+                          float spacing = 9.5f; // a row's metres, measured from the grid itself
+                          float v_front = 0, v_next_row = 0;
+                          if (places.size() >= 3 && ground_->distance_along(places[0].pos, v_front) &&
+                              ground_->distance_along(places[2].pos, v_next_row)) {
+                              float measured = v_front - v_next_row;
+                              while (measured < -road_->length * 0.5f) measured += road_->length;
+                              while (measured > road_->length * 0.5f) measured -= road_->length;
+                              if (measured >= 5.0f && measured <= 15.0f) spacing = measured;
+                          }
+                          const float target = v_ref - spacing * float(want / 2);
+                          Vec3 point, dir, middle;
+                          float width = 0;
+                          ground_->middle_at(v_ref, point, dir);
+                          if (!ground_->road_middle(v_ref, start.material, ref.pos, middle, &width)) middle = point;
+                          Vec3 left, right;
+                          ground_->gate_at(v_ref, left, right);
+                          float sx = right.x - left.x, sz = right.z - left.z;
+                          const float sl = std::hypot(sx, sz);
+                          if (sl > 1e-4f) sx /= sl, sz /= sl;
+                          float lat = (ref.pos.x - middle.x) * sx + (ref.pos.z - middle.z) * sz;
+                          if (width > 3.0f) lat = std::clamp(lat, -width * 0.5f + 2.2f, width * 0.5f - 2.2f);
+                          // Walk back along the road a few metres at a time, the anchor staying
+                          // on the same stretch, so the place follows the bend behind the grid.
+                          Vec3 anchor = middle, prev = middle;
+                          float v = v_ref, target_width = width;
+                          while (v > target) {
+                              prev = anchor;
+                              v = std::max(target, v - 4.0f);
+                              ground_->middle_at(v, point, dir);
+                              Vec3 m;
+                              float w = 0;
+                              if (ground_->road_middle(v, start.material, anchor, m, &w)) {
+                                  anchor = m;
+                                  if (w > 0) target_width = w;
+                              } else anchor = point;
+                          }
+                          float fx = prev.x - anchor.x, fz = prev.z - anchor.z;
+                          if (std::hypot(fx, fz) < 0.5f) fx = dir.x, fz = dir.z;
+                          ground_->gate_at(v, left, right);
+                          sx = right.x - left.x, sz = right.z - left.z;
+                          const float tl = std::hypot(sx, sz);
+                          if (tl > 1e-4f) sx /= tl, sz /= tl;
+                          bool placed = false;
+                          const float cands[3] = {lat, lat * 0.5f, 0.0f};
+                          for (const float cand : cands) {
+                              const float use = target_width > 3.0f
+                                                    ? std::clamp(cand, -target_width * 0.5f + 2.2f, target_width * 0.5f - 2.2f)
+                                                    : cand;
+                              Vec3 pos{anchor.x + sx * use, anchor.y, anchor.z + sz * use};
+                              GroundHit h;
+                              if (!ground_->at_place(pos, h) || (h.flags & 1) != 0) continue; // not on the road, or the pit lane
+                              RoadGround::WallHit wall;
+                              if (ground_->nearest_wall(pos, 2.0f, wall)) continue; // against a wall/building
+                              pos.y = h.point.y;
+                              at.pos = pos, placed = true;
+                              break;
+                          }
+                          if (!placed) {
+                              at.pos = anchor;
+                              GroundHit h;
+                              if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                          }
+                          at.heading = std::atan2(fx, fz); // facing along the track there
+                      } else {
+                          at = places[0];
+                          const float back = 8.0f * float(want);
+                          at.pos.x -= std::sin(at.heading) * back, at.pos.z -= std::cos(at.heading) * back;
+                          GroundHit h;
+                          if (ground_->at_place(at.pos, h)) at.pos.y = h.point.y;
+                      }
+                  }
+                  """
+          open(f, 'w').write(t.replace(old, new))
+          GRIDTRACK
+      - name: AI tyre/fuel wear strong + pitstop
+        run: |
+          python3 <<'AIPITSTOP'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+
+          # The choice: Options, "AI tyre/fuel wear" (config.ini [video] ai_pitstop, Strong to begin with).
+          after(vh, '    bool formation_lap = false; // ours\n', '    bool ai_pitstop = true; // ours: strong tyre/fuel wear, AI pit stops\n')
+          after(vc, '    v.formation_lap = flag(c, "formation_lap", v.formation_lap);\n',
+              '    v.ai_pitstop = flag(c, "ai_pitstop", v.ai_pitstop);\n')
+          after(vc, '    on_off("formation_lap", formation_lap, was.formation_lap);\n',
+              '    on_off("ai_pitstop", ai_pitstop, was.ai_pitstop);\n')
+          before(opt, '        rows_.choice("Frame rate counter"',
+              '        rows_.choice("AI tyre/fuel wear", {"Off", "Strong"}, v.ai_pitstop, [set](size_t i) { set([&](auto& n) { n.ai_pitstop = i == 1; }); });\n')
+
+          # The race: ordinary offline races alone, the same exclusions as formation.
+          # (A timed custom race keeps it too: the gate has no lap-count condition.)
+          after(wh, '    int lan_wear = -1, lan_boost = 0;\n', '    bool ai_pitstop = false; // ours: strong tyre/fuel wear for every car, AI pit stops\n')
+          after(r, '    bool formation = false;    // ours: a formation lap first\n', '    bool ai_pitstop = false;   // ours: strong tyre/fuel wear, AI pit stops\n')
+          after(r, '        ws.pace.formation = setup_.formation;\n',
+              '        setup_.ai_pitstop = app.video().ai_pitstop && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&\n'
+              '                                !setup.world_record && setup.skip == 0 && setup.cars > 1 &&\n'
+              '                                setup.start != race::StartType::None && !(app.db() && app.db()->prologue()) &&\n'
+              '                                setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&\n'
+              '                                setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&\n'
+              '                                setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest";\n'
+              '                  ws.ai_pitstop = setup_.ai_pitstop;\n'
+              )
+
+          # Fuel counted for every car (the game's own tank, burn by engine output and pit
+          # request when what is left will not cover the marker plus a lap), even on a course
+          # or in an event that would not count it. The player's car too: one rule for the field.
+          before(wc, '            counts_fuel_ = !entries.empty() && entries[0].fuel;\n',
+              '            if (setup_.ai_pitstop) for (auto& e : entries) e.fuel = true;\n')
+
+          # Tyre wear Strong: the game's own strong set (tire_damage 2 / lan wear 2), in place
+          # of the event's wear, so grip falls, the wear display shows, and the AI asks for the pits
+          # below the wear limit. After the event/lan wear above, before the drivers are made.
+          before(wc, "            // The computer drivers: every car but the player's (his too when he watches).\n",
+              '            if (setup_.ai_pitstop) {\n'
+              '                u8 rule_block[0x80] = {};\n'
+              '                const u8 wear[9] = {6, 40, 12, 1, 5, 3, 0, 4, 5}; // strong (the old wear rate, back by request)\n'
+              '                for (int k = 0; k < 9; ++k) rule_block[0x2C + k] = wear[k];\n'
+              '                session_->set_wear_rules(rule_block, true, program);\n'
+              '            }\n')
+
+          AIPITSTOP
+      - name: Safety car formation (masuk pit lalu hilang)
+        run: |
+          python3 <<'SAFETYCAR'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # The choice: Options, "Safety car formation" (config.ini [video] safety_car, On to
+          # begin with; it only acts when the formation lap is on).
+          after(vh, '    bool ai_pitstop = true; // ours: strong tyre/fuel wear, AI pit stops\n',
+              '    bool safety_car = true; // ours: a safety car leads the formation lap\n')
+          after(vc, '    v.ai_pitstop = flag(c, "ai_pitstop", v.ai_pitstop);\n',
+              '    v.safety_car = flag(c, "safety_car", v.safety_car);\n')
+          after(vc, '    on_off("ai_pitstop", ai_pitstop, was.ai_pitstop);\n',
+              '    on_off("safety_car", safety_car, was.safety_car);\n')
+          before(opt, '        rows_.choice("Formation lap"',
+              '        rows_.choice("Safety car formation", {"Off", "On"}, v.safety_car, [set](size_t i) { set([&](auto& n) { n.safety_car = i == 1; }); });\n')
+
+          # The drivers: the safety car is the field's last entry, in front of pole. It leads
+          # at 70 km/h, the formation's leader follows it, and near the end of the lap it is
+          # sent down the pit lane; once the leader is back at the line it is gone (hidden
+          # and without contact, see RaceWorld::hide_safety) and held stopped in the pits.
+          # No safety car for a crash: formation only.
+          sub(dh, 'bool formation = false; //', 'bool formation = false; bool safety_car = false; //')
+          after(dh, '    bool forming() const { return forming_; }\n',
+              '    bool safety_gone() const { return safety_gone_; }\n')
+          # The form_side_ line was written by the formation step inside a triple-quoted
+          # block, so its indent in drivers.h is 4 spaces, not the 12 it looks like in
+          # this file (the YAML block dedents it), and its value is the narrowed column
+          # offset, not the old -1.5. Match the line loosely, whatever its indent,
+          # value or comment spacing, and put the safety flags right after it.
+          import re
+          t = open(dh).read()
+          m = re.search(r'^([ \t]*)float form_side_ = -?[0-9.]+f;.*\n', t, re.M)
+          assert m, 'form_side_ line not found in drivers.h'
+          if 'safety_in_' not in t:
+              open(dh, 'w').write(t[:m.end()] + m.group(1) +
+                  'bool safety_in_ = false, safety_gone_ = false; // ours: the safety car sent in, then gone\n' +
+                  t[m.end():])
+
+          import re
+          t = open(dc).read()
+          start = t.index('// Arranged during the start\'s countdown')
+          end = t.index('void Field::step(Session& session', start)
+          new = '''// Arranged during the start's countdown; on until the first car has done a lap and is back at the line.
+          // With a safety car (the last entry, ahead of pole) the formation's places are the
+          // participants' alone; the safety car is sent into the pits near the lap's end and
+          // is gone once the leader is back at the line.
+          void Field::formation_step() {
+              const size_t n = drivers_.size();
+              const float lap = lines_.lap();
+              if (!pace_.formation || n < 2 || !(lap > 0)) return;
+              const bool safety = pace_.safety_car && n >= 3;
+              const size_t cars = safety ? n - 1 : n, sc = n - 1;
+              if (!formation_armed_) {
+                  formation_armed_ = forming_ = true;
+                  form_s_.resize(n), form_at_.resize(n), form_order_.resize(cars), form_slot_.assign(n, -1);
+                  for (size_t i = 0; i < n; ++i) {
+                      const float s = course_s(i).host();
+                      form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s;
+                      if (i < cars) form_order_[i] = i;
+                  }
+                  std::stable_sort(form_order_.begin(), form_order_.end(), [&](size_t a, size_t b) { return form_at_[a] > form_at_[b]; });
+                  for (size_t k = 0; k < cars; ++k) form_slot_[form_order_[k]] = int(k);
+                  // The first two keep the sides they stand on.
+                  const ex::Car &a = session_->record(form_order_[0]), &b = session_->record(form_order_[1]);
+                  const float across = (a.pos.x.host() - b.pos.x.host()) * b.lat.x.host() + (a.pos.y.host() - b.pos.y.host()) * b.lat.y.host();
+                  form_side_ = across > 0 ? 1.15f : -1.15f;
+                  if (hold_count_ > 0) return;
+              }
+              if (!forming_ && !(safety && !safety_gone_)) return;
+              float front = -lap;
+              for (size_t i = 0; i < n; ++i) {
+                  const float s = course_s(i).host();
+                  float moved = s - form_s_[i];
+                  if (moved < -lap * 0.5f) moved += lap;
+                  else if (moved > lap * 0.5f) moved -= lap;
+                  form_s_[i] = s, form_at_[i] += moved;
+                  if (i < cars) front = std::max(front, form_at_[i]);
+              }
+              if (safety && !safety_gone_) {
+                  // SC in: down the pit lane in the lap's last stretch, then gone as the
+                  // leader takes the line (in the pits by then; if a course's pit entry
+                  // cannot be taken, gone all the same rather than blocking the start).
+                  if (!safety_in_ && front >= lap - 400.0f && pit_enter(sc)) safety_in_ = true;
+                  if (front >= lap - 5.0f) safety_gone_ = true;
+              }
+              if (front >= lap) forming_ = false;
+          }
+
+          // Each car's pedals to hold its place: rows 9.5 m apart, the second column half a car behind the first; the
+          // first car at 70 km/h so the others (at most 80) can close up. The safety car leads
+          // at 70, slows in the pit lane, and is held stopped once it is gone.
+          void Field::formation_drive(Driver& d, race::CarInput& in) {
+              const size_t i = d.car;
+              if (i >= form_slot_.size()) return;
+              const bool sc = pace_.safety_car && i + 1 == drivers_.size();
+              if (sc && safety_gone_) {
+                  in.throttle = 0, in.brake = 1, in.reverse = false;
+                  d.applied_throttle = 0;
+                  return;
+              }
+              if (!forming_) return;
+              if (d.state != 0) { // (getting out of trouble: its driver's way, gently)
+                  in.throttle = std::min(in.throttle, 0.4f);
+                  return;
+              }
+              const int slot = form_slot_[i];
+              const float speed = session_->record(i).speed.host();
+              float want = 70 / 3.6f;
+              if (sc) {
+                  if (safety_in_) want = 60 / 3.6f; // down the pit lane
+                  else if (!form_order_.empty()) { // wait for the field: never run away out of sight
+                      const float gap = form_at_[i] - form_at_[form_order_[0]];
+                      want = (gap > 45.0f ? 35.0f : gap > 30.0f ? 50.0f : gap > 20.0f ? 60.0f : 70.0f) / 3.6f;
+                  }
+              } else if (slot == 0 && pace_.safety_car && !safety_in_) {
+                  const size_t lead = drivers_.size() - 1;
+                  const float err = form_at_[lead] - 12.0f - form_at_[i];
+                  want = std::clamp(session_->record(lead).speed.host() + 0.8f * err, 0.0f, 90 / 3.6f);
+              } else if (slot > 0) {
+                  const size_t first = form_order_[0];
+                  const float err = form_at_[first] - (float(slot / 2) * 10.0f + float(slot % 2) * 5.0f) - form_at_[i];
+                  want = std::clamp(session_->record(first).speed.host() + 0.8f * err, 0.0f, 90 / 3.6f);
+              }
+              if (slot >= 2) { // (never into the car ahead in its column)
+                  const size_t ahead = form_order_[size_t(slot - 2)];
+                  if (form_at_[ahead] - form_at_[i] - 4.5f < 3.0f) want = std::min(want, std::max(0.0f, session_->record(ahead).speed.host() + 0.5f));
+              }
+              want = std::min(want, std::max(std::min(d.v_cur.host(), d.v_next.host()) * 1.2f, 12.0f)); // (the corners' speeds, formation pace)
+              const float dv = want - speed;
+              float throttle = std::clamp(0.35f + 0.35f * dv, 0.0f, 1.0f);
+              float brake = dv < -2.0f ? std::clamp((-dv - 2.0f) * 0.12f, 0.0f, 0.7f) : 0.0f;
+              if (want < 0.5f) brake = std::max(brake, 0.4f);
+              if (brake > 0) throttle = 0;
+              in.throttle = throttle, in.brake = brake, in.reverse = false;
+              d.applied_throttle = throttle;
+          }
+
+          '''
+          open(dc, 'w').write(t[:start] + new + t[end:])
+          # The safety car stays held stopped after the formation ends; it is not pulled
+          # back onto the main line, and it keeps the line's middle, not a column.
+          sub(dc, 'if (forming_ && hold_count_ == 0) formation_drive(d, in);',
+              'if ((forming_ || safety_gone_) && hold_count_ == 0) formation_drive(d, in);')
+          sub(dc, 'if (forming_ && d.state == 0 && d.line != CourseLines::kMain) request_line(d, CourseLines::kMain, true);',
+              'if (forming_ && d.state == 0 && d.line != CourseLines::kMain && !(pace_.safety_car && safety_in_ && d.car + 1 == drivers_.size())) request_line(d, CourseLines::kMain, true);')
+          sub(dc, 'if (forming_ && d.state == 0 && d.car < form_slot_.size()) { // its column, in place of the racing offset',
+              'if (forming_ && d.state == 0 && d.car < form_slot_.size() && form_slot_[d.car] >= 0) { // its column, in place of the racing offset')
+
+          # Gone means gone: not drawn, and no contact with the field it left in the pits.
+          after(wh, '    bool forming() const { return field_ && field_->forming(); }\n',
+              '    bool safety_gone() const { return field_ && field_->safety_gone(); }\n'
+              '    void hide_safety(size_t car, bool gone); // ours: the safety car drawn, or gone\n')
+          before(wc, 'void RaceWorld::set_equipment(size_t car, const sim::Equipment& eq) {',
+              'void RaceWorld::hide_safety(size_t car, bool gone) {\n'
+              '    set_car_alpha(car, gone ? 0.0f : 1.0f);\n'
+              '    if (gone && session_) session_->set_ghost(car, true);\n'
+              '}\n\n')
+
+          # The flow: the safety car is no part of the order, the places or the results,
+          # and its crossings count for nothing.
+          after(fh, '    bool formation = false; // the first lap is the formation lap\n',
+              '    int safety_car = -1; // ours: the safety car\'s entry, out of the order (-1 none)\n')
+          after(fc, '    for (size_t i = 0; i < order_.size(); ++i) order_[i] = i;\n',
+              '    if (setup_.safety_car >= 0 && size_t(setup_.safety_car) < order_.size())\n'
+              '        order_.erase(std::remove(order_.begin(), order_.end(), size_t(setup_.safety_car)), order_.end());\n')
+          sub(fc, 'void RaceFlow::cross(size_t i, float was, float now, Events& ev) {\n    using gt3r::ee::F;',
+              'void RaceFlow::cross(size_t i, float was, float now, Events& ev) {\n    if (int(i) == setup_.safety_car) return; // ours: its crossings count for nothing\n    using gt3r::ee::F;')
+          sub(fc, '    return std::all_of(cars_.begin(), cars_.end(), [](const CarRecord& r) { return r.finished; });',
+              '    for (size_t i = 0; i < cars_.size(); ++i)\n'
+              '        if (int(i) != setup_.safety_car && !cars_[i].finished) return false;\n'
+              '    return true;')
+
+          # The race: one more entry, the game's own R34 pace car (its roof bar lit), on
+          # pole with every participant a place behind where they stood. Ordinary offline
+          # races alone, through the formation lap's own gate; a full field of 32 has no
+          # room for it.
+          after(r, '    bool formation = false;    // ours: a formation lap first\n',
+              '    bool safety_car = false;   // ours: a safety car leads the formation\n')
+          after(r, '        ws.pace.formation = setup_.formation;\n',
+              '        setup_.safety_car = setup_.formation && app.video().safety_car && setup.cars < 32;\n'
+              '        ws.pace.safety_car = setup_.safety_car;\n')
+          before(r, '        if (setup.world_record) {',
+              '        if (setup_.safety_car && !ws.entries.empty()) {\n'
+              '            for (auto& e : ws.entries) e.grid_place += 1;\n'
+              '            WorldEntry sc;\n'
+              '            sc.label = "r34_gtr_v_gtcolor_pc_01"; // the game\'s pace car, its light bar lit\n'
+              '            sc.paint = 0, sc.grid_place = 0;\n'
+              '            sc.wheel_aid = app.db() && !app.db()->prologue();\n'
+              '            ws.entries.push_back(sc);\n'
+              '        }\n')
+          sub(r, '        inputs_.resize(size_t(setup.cars));', '        inputs_.resize(world_->car_count());')
+          after(r, '        fs.formation = setup_.formation;\n',
+              '        fs.safety_car = setup_.safety_car ? int(world_->car_count()) - 1 : -1;\n')
+          sub(r, '        board_.begin(world_->car_count(), flow_.setup().player, result_words_, flow_.setup().limit_ms > 0);',
+              '        board_.begin(world_->car_count() - (setup_.safety_car ? 1 : 0), flow_.setup().player, result_words_, flow_.setup().limit_ms > 0);')
+          # Not in the leaderboard or the results (the flow order above and
+          # the board count already leave it out); on the stock course map
+          # its dot shows while it leads and is gone once it is in the pits.
+          sub(r, '        for (const race::CarState& c : cars) h.cars.push_back({c.position.x, c.position.z});',
+              '        for (size_t i = 0; i < cars.size(); ++i) if (!(setup_.safety_car && world_->safety_gone() && i + 1 == cars.size())) h.cars.push_back({cars[i].position.x, cars[i].position.z}); // ours: no map dot once the safety car is gone')
+          # The display: SAFETY CAR on the stock status line while it leads,
+          # and gone (hidden, ghost) once it is in.
+          sub(r, '        if (!replaying_ && !menu_scene_ && world_->forming()) h.status = "FORMATION", h.status_opacity = 1, h.status_red = false; // ours: formation status\n',
+              '        if (setup_.safety_car) world_->hide_safety(world_->car_count() - 1, world_->safety_gone());\n'
+              '        if (!replaying_ && !menu_scene_ && world_->forming()) h.status = setup_.safety_car && !world_->safety_gone() ? "SAFETY CAR" : "FORMATION", h.status_opacity = 1, h.status_red = false; // ours: formation status\n')
+          SAFETYCAR
+      - name: Formation rapi, safety car terlihat, pit box semua terpakai
+        run: |
+          python3 <<'FORMATIONPIT'
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+          import re
+
+          r = 'src/gt4r/app/screen_race.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          pfh, pfc = 'src/gt4r/sim/ai/pit_flow.h', 'src/gt4r/sim/ai/pit_flow.cpp'
+          psh, psc = 'src/gt4r/sim/ai/pit_stops.h', 'src/gt4r/sim/ai/pit_stops.cpp'
+
+          # A rolling start turned into a standing formation grid must not keep its
+          # single-file rolling places/speeds: every car (safety car included) stands
+          # on its grid place, two columns, then forms up from there.
+          before(r, '        if (setup.world_record) {',
+              '        if (setup_.formation) for (auto& e : ws.entries) e.start_speed = 0, e.start_kind = 0, e.start_distance = std::nanf("");\n')
+          # Log it, so a missing safety car can be told apart from one that drove away.
+          after(r, '            ws.entries.push_back(sc);\n',
+              '            LOG_INFO("Safety car: R34 pace car entered ahead of pole (%zu entries)", ws.entries.size());\n')
+
+          # More pit boxes than the stop line's six: extra boxes along the whole pit
+          # lane (before and after the original six), one per car, so a big field does
+          # not share boxes and fight over the same stop. Box codes 20+ are the extras.
+          after(pfh, '    std::vector<F> dist, heading; // per point of the stop line, as the race prepared them\n',
+              '    std::vector<F> extra_dist, extra_heading; // ours: boxes past the sixth, along the pit lane\n')
+          sub(pfc, 'F PitLine::box_dist(int box) const { return box >= 0 && size_t(box) < dist.size() ? dist[size_t(box)] : kZero; }',
+              'F PitLine::box_dist(int box) const {\n'
+              '    if (box >= 20) return size_t(box - 20) < extra_dist.size() ? extra_dist[size_t(box - 20)] : kZero;\n'
+              '    return box >= 0 && size_t(box) < dist.size() ? dist[size_t(box)] : kZero;\n'
+              '}')
+          sub(pfc, 'F PitLine::box_heading(int box) const { return box >= 0 && size_t(box) < heading.size() ? heading[size_t(box)] : kZero; }',
+              'F PitLine::box_heading(int box) const {\n'
+              '    if (box >= 20) return size_t(box - 20) < extra_heading.size() ? extra_heading[size_t(box - 20)] : kZero;\n'
+              '    return box >= 0 && size_t(box) < heading.size() ? heading[size_t(box)] : kZero;\n'
+              '}')
+
+          # The safety car is no part of the pit stops either.
+          after(psh, '    std::vector<int> box_places;\n',
+              '    int safety_car = -1; // ours: the safety car entry, out of the pit stops (-1 none)\n')
+          after(wc, '                    pr.pit_menu = setup_.players < 2; // (a two-player battle has no pit menu: 0x32F028 makes none)\n',
+              '                    pr.safety_car = setup_.pace.safety_car && !setup_.entries.empty() ? int(setup_.entries.size()) - 1 : -1;\n')
+
+          # Build the extra boxes and give every car its own. Flexible: the box
+          # assignment's exact wording differs between source versions.
+          t = open(psc).read()
+          m = re.search(r'^([ \t]*)for \(size_t i = 0; i < cars; \+\+i\) \{\n([ \t]*)int place = i < race_\.box_places\.size\(\) \? race_\.box_places\[i\] : int\(i\);\n[ \t]*if \(place >= 6\) place = 1 \+ \(place - 6\) % 5;\n[ \t]*cars_\[i\]\.box = line_\.dist\.empty\(\) \? 0 : gt3r::s8\(8 - place\);',
+                        t, re.M)
+          assert m, 'pit box assignment not found'
+          ind, ind2 = m.group(1), m.group(2)
+          repl = (
+              ind + 'if (line_.dist.size() >= 12 && cars > 6) { // ours: extra boxes along the pit lane\n'
+              + ind2 + 'const float first = line_.dist[3].host(), last = line_.dist[8].host();\n'
+              + ind2 + 'const float lane0 = line_.marker(1).host() + 40.0f, lane1 = line_.marker(-3).host() - 18.0f;\n'
+              + ind2 + 'std::vector<float> cand;\n'
+              + ind2 + 'for (float d = lane0; d <= lane1; d += 10.0f) {\n'
+              + ind2 + '    bool near = false;\n'
+              + ind2 + '    for (int k = 3; k <= 8; ++k) near = near || std::fabs(d - line_.dist[size_t(k)].host()) < 8.0f;\n'
+              + ind2 + '    if (!near) cand.push_back(d);\n'
+              + ind2 + '}\n'
+              + ind2 + 'std::sort(cand.begin(), cand.end(), [&](float a, float b) {\n'
+              + ind2 + '    auto gap = [&](float d) { return d < first ? first - d : d > last ? d - last : 0.0f; };\n'
+              + ind2 + '    return gap(a) < gap(b);\n'
+              + ind2 + '});\n'
+              + ind2 + 'if (cand.size() > cars) cand.resize(cars);\n'
+              + ind2 + 'std::sort(cand.begin(), cand.end());\n'
+              + ind2 + 'for (const float d : cand) line_.extra_dist.push_back(F(d)), line_.extra_heading.push_back(line_.heading[8]);\n'
+              + ind2 + 'LOG_INFO("Pits: %zu extra boxes along the pit lane for %zu cars", line_.extra_dist.size(), cars);\n'
+              + ind + '}\n'
+              + ind + 'for (size_t i = 0; i < cars; ++i) {\n'
+              + ind2 + 'int place = i < race_.box_places.size() ? race_.box_places[i] : int(i);\n'
+              + ind2 + 'if (int(i) == race_.safety_car) cars_[i].box = 3;\n'
+              + ind2 + 'else if (place >= 6 && size_t(place - 6) < line_.extra_dist.size()) cars_[i].box = gt3r::s8(20 + place - 6);\n'
+              + ind2 + 'else { if (place >= 6) place = 1 + (place - 6) % 5; cars_[i].box = line_.dist.empty() ? 0 : gt3r::s8(8 - place); }')
+          open(psc, 'w').write(t[:m.start()] + repl + t[m.end():])
+
+          # Stagger the AI pit window by tyre life, so the whole field does not
+          # dive in on the same lap: super soft about 5 laps, soft 7, medium 10,
+          # hard 13, super hard 16 (sports/comfort likewise), each car spread over
+          # a five-lap window. A burst tire or a nearly empty tank still pits at once.
+          t = open(psc).read()
+          assert t.count('        pit_need(c, need);\n') == 1, 'pit_need call'
+          stagger = (
+              '        if (control == 2 && int(i) != race_.safety_car && cars_.size() > 6) { // ours: staggered pit window by tyre life\n'
+              '            static const int life[13] = {16, 15, 14, 14, 11, 8, 16, 13, 10, 7, 5, 12, 12};\n'
+              '            int kind = 8;\n'
+              '            if (hooks_.tires) { const std::pair<int, int> ks = hooks_.tires(i); if (std::max(ks.first, ks.second) >= 0) kind = std::clamp(std::max(ks.first, ks.second), 0, 12); }\n'
+              '            const int target = (stops_[i] + 1) * life[kind] - 2 + int(i % 5);\n'
+              '            if (crossings < target) {\n'
+              '                float low = 9;\n'
+              '                bool burst = false;\n'
+              '                for (const F& w : need.wear) low = std::min(low, w.host());\n'
+              '                for (const F& w : need.burst) burst = burst || w.host() < 0;\n'
+              '                if (!burst && low > need.wear_limit.host() - 0.05f) need.wear_on = false;\n'
+              '                if (need.fuel_on && need.fuel_distance.host() > 500.0f && need.fuel_used.host() > 0) {\n'
+              '                    const float rate = need.fuel_distance.host() / need.fuel_used.host();\n'
+              '                    const float want = (need.pit_marker.host() - need.d.host() + need.lap.host()) / rate * 1.05f;\n'
+              '                    if (need.fuel.host() > want * 0.45f) need.fuel_on = false;\n'
+              '                }\n'
+              '            }\n'
+              '        }\n')
+          open(psc, 'w').write(t.replace('        pit_need(c, need);\n', stagger + '        pit_need(c, need);\n'))
+          # And the safety car never asks, never enters, never stops.
+          t = open(psc).read()
+          m = re.search(r'^([ \t]*)for \(size_t i = 0; i < cars_\.size\(\) && i < session\.cars\(\)\.size\(\); \+\+i\) \{\n', t, re.M)
+          assert m, 'pit after loop'
+          open(psc, 'w').write(t[:m.end()] + m.group(1) + '    if (int(i) == race_.safety_car) { last_d_[i] = F(session.cars()[i].course_v), last_lap_[i] = session.crossings(i); continue; }\n' + t[m.end():])
+          FORMATIONPIT
+      - name: Perbaikan safety car pit dan shadow (hilang total)
+        run: |
+          python3 <<'BUGFIX'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+
+          dc = 'src/gt4r/sim/ai/drivers.cpp'
+          wc = 'src/gt4r/app/race_world.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+
+          # Safety car SC in: aim at the course's own pit entry (the pit lane
+          # line's first pit-surface point in the lap's second half), sent in
+          # 300 m before it by its own place, not 400 m before the line by
+          # the leader's: on courses whose pit entry is earlier than that it
+          # had already passed the entry and followed the track, then vanished.
+          t = open(dc).read()
+          m = re.search(r'^([ \t]*)if \(!safety_in_ && front >= lap - 400\.0f && pit_enter\(sc\)\) safety_in_ = true;[ \t]*$', t, re.M)
+          assert m, 'safety car SC-in line not found in drivers.cpp'
+          ind = m.group(1)
+          repl = (ind + 'float entry = lap - 400.0f;\n'
+                  + ind + 'for (const LinePoint& p : lines_.line(CourseLines::kPitLane))\n'
+                  + ind + '    if (p.pit && p.dist > lap * 0.5f) { entry = std::min(entry, p.dist); break; }\n'
+                  + ind + 'if (!safety_in_ && form_at_[sc] >= entry - 300.0f && pit_enter(sc)) safety_in_ = true;')
+          open(dc, 'w').write(t[:m.start()] + repl + t[m.end():])
+
+          # Gone means gone: no shadow, no lamp glow, no flames, no body.
+          # Alpha 0 alone left the shadow and the roof-bar glow behind.
+          t = open(wc).read()
+          t2 = re.sub(r'if \(int\(i\) == hidden\) continue;\n(\s*)race::CarVisual::ShadowView',
+                      r'if (int(i) == hidden || car_alpha(i) <= 0) continue;\n\1race::CarVisual::ShadowView', t)
+          assert t2 != t, 'shadow loop not found'
+          t = t2
+          # The roof-bar glow likewise: the stock gate, plus gone cars draw none.
+          t2, n = re.subn(r'if \(int\(i\) == hidden \|\| car_visuals_\[i\]->lamp_level\(\) == 0\) continue;',
+                          'if (int(i) == hidden || car_alpha(i) <= 0 || car_visuals_[i]->lamp_level() == 0) continue;',
+                          t, count=1)
+          assert n == 1, 'lamp glow loop not found'
+          t = t2
+          t2 = re.sub(r'if \(int\(i\) == hidden\) continue;\n(\s*)const size_t first = m\.items\.size\(\);',
+                      r'if (int(i) == hidden || car_alpha(i) <= 0) continue;\n\1const size_t first = m.items.size();', t)
+          assert t2 != t, 'car body loop not found'
+          open(wc, 'w').write(t2)
+
+          BUGFIX
+      - name: Tyre wear dua versi (Off/Strong/Medium)
+        run: |
+          python3 <<'GREENTYRE'
+          import re
+          def sub(f, old, new, count=1):
+              t = open(f).read()
+              assert t.count(old) == count, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def subre(f, pat, repl, what):
+              t = open(f).read()
+              t2, n = re.subn(pat, repl, t, count=1, flags=re.M)
+              assert n == 1, (f, what, n)
+              open(f, 'w').write(t2)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          psh, psc = 'src/gt4r/sim/ai/pit_stops.h', 'src/gt4r/sim/ai/pit_stops.cpp'
+
+          # Tyre wear, two versions in one Options row: Off / Strong (the
+          # old, faster wear rate) / Medium (the longer one, Racing
+          # Medium about 10 laps). An old config's on/off still reads.
+          sub(vh, '    bool ai_pitstop = true; // ours: strong tyre/fuel wear, AI pit stops\n',
+              '    int ai_pitstop = 1; // ours: 0 off, 1 strong lama, 2 strong awet\n')
+          sub(vc, '    v.ai_pitstop = flag(c, "ai_pitstop", v.ai_pitstop);\n',
+              '    if (const auto t = c.get(kSection, "ai_pitstop")) { const std::string s = gt3r::to_lower(gt3r::trim(*t)); v.ai_pitstop = s == "on" || s == "true" || s == "yes" ? 1 : step_of(std::atoi(s.c_str()), {0, 1, 2}); }\n')
+          sub(vc, '    on_off("ai_pitstop", ai_pitstop, was.ai_pitstop);\n',
+              '    if (ai_pitstop != was.ai_pitstop) c.set(kSection, "ai_pitstop", std::to_string(ai_pitstop));\n')
+          sub(opt, 'rows_.choice("AI tyre/fuel wear", {"Off", "Strong"}, v.ai_pitstop, [set](size_t i) { set([&](auto& n) { n.ai_pitstop = i == 1; }); });',
+              'rows_.choice("AI tyre/fuel wear", {"Off", "Strong", "Medium"}, size_t(v.ai_pitstop), [set](size_t i) { set([&](auto& n) { n.ai_pitstop = int(i); }); });')
+          after(wh, '    bool ai_pitstop = false; // ours: strong tyre/fuel wear for every car, AI pit stops\n',
+              '    int tyre_wear_version = 1; // ours: 1 lama (cepat), 2 awet\n')
+          sub(r, 'ws.ai_pitstop = setup_.ai_pitstop;\n',
+              'ws.ai_pitstop = setup_.ai_pitstop;\n                  ws.tyre_wear_version = app.video().ai_pitstop;\n')
+          sub(wc, 'const u8 wear[9] = {6, 40, 12, 1, 5, 3, 0, 4, 5}; // strong (the old wear rate, back by request)',
+              'const u8 wear_lama[9] = {6, 40, 12, 1, 5, 3, 0, 4, 5}; // strong lama\n'
+              '                const u8 wear_awet[9] = {12, 40, 12, 2, 5, 6, 0, 8, 5}; // strong awet, longer\n'
+              '                const u8* wear = setup_.tyre_wear_version >= 2 ? wear_awet : wear_lama;')
+          after(psh, '    int safety_car = -1; // ours: the safety car entry, out of the pit stops (-1 none)\n',
+              '    int tyre_wear_version = 1; // ours: 1 lama, 2 awet\n')
+          after(wc, 'pr.safety_car = setup_.pace.safety_car && !setup_.entries.empty() ? int(setup_.entries.size()) - 1 : -1;\n',
+              '                    pr.tyre_wear_version = setup_.tyre_wear_version;\n')
+          # The staggered pit window follows the version: awet keeps the long
+          # tyre lives, lama about half of them.
+          sub(psc, 'static const int life[13] = {16, 15, 14, 14, 11, 8, 16, 13, 10, 7, 5, 12, 12};',
+              'static const int life_awet[13] = {16, 15, 14, 14, 11, 8, 16, 13, 10, 7, 5, 12, 12};\n'
+              '            static const int life_lama[13] = {8, 8, 7, 7, 6, 4, 8, 7, 5, 4, 3, 6, 6};\n'
+              '            const int* life = race_.tyre_wear_version >= 2 ? life_awet : life_lama;')
+
+          GREENTYRE
+      - name: Safety car custom race penuh (grid penuh, lawan terakhir mengalah)
+        run: |
+          python3 <<'SCCUSTOM'
+          import re
+          def sub(f, old, new):
+              t=open(f).read(); assert t.count(old)==1,(f,old,t.count(old)); open(f,'w').write(t.replace(old,new))
+          r='src/gt4r/app/screen_race.cpp'
+          # Custom race can fill all 32 places; safety car was gated setup.cars<32, so it never
+          # appeared there. Allow it: at a full grid the last opponent gives its place to the
+          # pace car (31 participants + safety), total entries stays within the 32-car limit.
+          sub(r,'setup_.safety_car = setup_.formation && app.video().safety_car && setup.cars < 32;',
+                'setup_.safety_car = setup_.formation && app.video().safety_car; // ours: custom race too, even a full grid')
+          sub(r,'            for (auto& e : ws.entries) e.grid_place += 1;',
+                '            if (ws.entries.size() >= 32) ws.entries.pop_back(); // ours: full custom grid, last opponent yields to the safety car\n'
+                '            for (auto& e : ws.entries) e.grid_place += 1;')
+          SCCUSTOM
+      - name: Tyre wear tetap on setelah suspend/resume
+        run: |
+          python3 <<'WEARSUSPEND'
+          import re
+          r = 'src/gt4r/app/screen_race.cpp'
+          t = open(r).read()
+          # A resumed race is rebuilt from the checkpoint shell with
+          # start = None (no new race start is applied), so the old
+          # ai_pitstop gate (skip == 0 and start != None) switched tyre/
+          # fuel wear off on every resume: wear display gone, no AI pit stops.
+          # Drop only those two start markers; every real exclusion
+          # (qualify, online, shown/demo, world record, prologue, and the
+          # license/mission/time-trial/practice sequences) stays, and
+          # replay/race_view/empty sequences are excluded explicitly so
+          # a replay does not gain wear it never had. The version
+          # (Strong/Medium) still comes from Options, as at race start.
+          pat = (r'setup_\.ai_pitstop = app\.video\(\)\.ai_pitstop && !setup\.qualify && !setup\.online && !setup\.shown_race && !setup\.demo_run &&\s*'
+                 r'!setup\.world_record && setup\.skip == 0 && setup\.cars > 1 &&\s*'
+                 r'setup\.start != race::StartType::None && !\(app\.db\(\) && app\.db\(\)->prologue\(\)\) &&\s*'
+                 r'setup\.sequence != "license" && setup\.sequence != "license_race" && setup\.sequence != "mission" &&\s*'
+                 r'setup\.sequence != "time_trial" && setup\.sequence != "freerun" && setup\.sequence != "practice" &&\s*'
+                 r'setup\.sequence != "photo_drive" && setup\.sequence != "split_battle" && setup\.sequence != "machinetest";')
+          repl = ('setup_.ai_pitstop = app.video().ai_pitstop && !setup.qualify && !setup.online && !setup.shown_race && !setup.demo_run &&\n'
+                  '                                !setup.world_record && setup.cars > 1 &&\n'
+                  '                                !(app.db() && app.db()->prologue()) && !setup.sequence.empty() &&\n'
+                  '                                setup.sequence != "license" && setup.sequence != "license_race" && setup.sequence != "mission" &&\n'
+                  '                                setup.sequence != "time_trial" && setup.sequence != "freerun" && setup.sequence != "practice" &&\n'
+                  '                                setup.sequence != "photo_drive" && setup.sequence != "split_battle" && setup.sequence != "machinetest" &&\n'
+                  '                                setup.sequence != "replay" && setup.sequence != "race_view"; // ours: wear survives suspend/resume\n')
+          t2, n = re.subn(pat, repl, t, count=1)
+          assert n == 1, 'ai_pitstop gate not found'
+          open(r, 'w').write(t2)
+          WEARSUSPEND
+      - name: Rolling start sektor 3 (2 kolom rapi)
+        run: |
+          python3 <<'ROLLSECTOR3'
+          import re
+          def sub(f, old, new):
+              t = open(f).read()
+              assert t.count(old) == 1, (f, old, t.count(old))
+              open(f, 'w').write(t.replace(old, new))
+          def after(f, mark, more): sub(f, mark, mark + more)
+          def before(f, mark, more): sub(f, mark, more + mark)
+
+          vh, vc = 'src/gt4r/settings/video.h', 'src/gt4r/settings/video.cpp'
+          opt = 'src/gt4r/app/screen_settings.cpp'
+          dh, dc = 'src/gt4r/sim/ai/drivers.h', 'src/gt4r/sim/ai/drivers.cpp'
+          wh, wc = 'src/gt4r/app/race_world.h', 'src/gt4r/app/race_world.cpp'
+          fh, fc = 'src/gt4r/race/race_flow.h', 'src/gt4r/race/race_flow.cpp'
+          r = 'src/gt4r/app/screen_race.cpp'
+          sh, sc = 'src/gt4r/sim/session.h', 'src/gt4r/sim/session.cpp'
+
+          # Formation choice becomes Off / Full lap / Rolling sector 3. The old
+          # on/off config still reads (on = full lap); the mode is saved too.
+          after(vh, '    bool formation_lap = false; // ours\n',
+              '    int formation_mode = 0; // ours: 0 off, 1 full lap, 2 rolling sector 3\n')
+          after(vc, '    v.formation_lap = flag(c, "formation_lap", v.formation_lap);\n',
+              '    v.formation_mode = v.formation_lap ? 1 : 0;\n'
+              '    if (const auto t = c.get(kSection, "formation_mode")) { const std::string s = gt3r::to_lower(gt3r::trim(*t)); v.formation_mode = s == "sector3" || s == "rolling" ? 2 : s == "full" || s == "on" ? 1 : s == "off" ? 0 : step_of(std::atoi(s.c_str()), {0, 1, 2}); v.formation_lap = v.formation_mode > 0; }\n')
+          after(vc, '    on_off("formation_lap", formation_lap, was.formation_lap);\n',
+              '    if (formation_mode != was.formation_mode) c.set(kSection, "formation_mode", std::to_string(formation_mode));\n')
+          sub(opt, 'rows_.choice("Formation lap", {"Off", "On"}, v.formation_lap, [set](size_t i) { set([&](auto& n) { n.formation_lap = i == 1; }); });',
+              'rows_.choice("Formation lap", {"Off", "Full lap", "Rolling sector 3"}, size_t(std::clamp(v.formation_mode, 0, 2)), [set](size_t i) { set([&](auto& n) { n.formation_mode = int(i), n.formation_lap = i > 0; }); });')
+
+          # Flags through pace and flow.
+          sub(dh, 'bool formation = false; bool safety_car = false; //',
+              'bool formation = false; bool safety_car = false; bool rolling_sector3 = false; //')
+          after(fh, '    bool formation = false; // the first lap is the formation lap\n',
+              '    bool rolling_sector3 = false; // ours: formation from sector 3, green at the line\n')
+          # (No pit-clock flag: the stock pit clock runs as it always has.)
+
+          # Race setup: rolling mode is a true rolling start (no standing hold,
+          # clock from green), not the standing grid countdown of a full lap.
+          after(r, '    bool safety_car = false;   // ours: a safety car leads the formation\n',
+              '    bool rolling_sector3 = false; // ours: rolling formation from sector 3\n')
+          after(r, '        ws.pace.safety_car = setup_.safety_car;\n',
+              '        setup_.rolling_sector3 = setup_.formation && app.video().formation_mode == 2;\n'
+              '        ws.pace.rolling_sector3 = setup_.rolling_sector3;\n')
+          sub(r, '        if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;\n',
+              '        if (setup_.formation && app.video().formation_mode == 2) setup_.start = race::StartType::Rolling, setup_.start_given = true, ws.own_hold = false;\n'
+              '        else if (setup_.formation) setup_.start = race::StartType::Ten, setup_.start_given = true, ws.own_hold = true;\n')
+          sub(r, '        fs.laps = setup_.laps + (setup_.formation ? 1 : 0);\n',
+              '        fs.laps = setup_.laps + (setup_.formation && !setup_.rolling_sector3 ? 1 : 0);\n')
+          after(r, '        fs.safety_car = setup_.safety_car ? int(world_->car_count()) - 1 : -1;\n',
+              '        fs.rolling_sector3 = setup_.rolling_sector3;\n')
+
+          # Slots, assigned after the safety car has taken pole and the rolling
+          # places of an ordinary start have been cleared: safety -1, then the
+          # participants in grid order. Two tidy columns, already moving.
+          before(r, '        if (setup.world_record) {',
+              '        if (setup_.rolling_sector3) {\n'
+              '            for (auto& e : ws.entries) {\n'
+              '                e.rolling_slot = setup_.safety_car ? e.grid_place - 1 : e.grid_place;\n'
+              '                e.start_speed = 70.0f / 3.6f, e.start_kind = 2;\n'
+              '            }\n'
+              '        }\n')
+
+          # Entry fields: the slot, and a lateral offset for the two columns.
+          after(wh, '    float start_distance = std::numeric_limits<float>::quiet_NaN(); // a rolling start\'s place (sim::Entry::start_distance)\n',
+              '    int rolling_slot = -2; // ours: sector-3 rolling slot (-1 safety car, -2 none)\n')
+          after(sh, '    float start_distance = std::numeric_limits<float>::quiet_NaN();\n',
+              '    float start_lateral = 0; // ours: metres right of the road middle at a rolling start\n')
+
+          # Placement: leader exactly at the start of sector 3 (the second split
+          # point; two thirds of the lap where a course/mod map has no splits),
+          # safety car 12 m ahead in the middle, participants staggered behind
+          # in two columns (rows 10 m, second column 5 m back, +-1.15 m), the
+          # same spacing the formation drive then holds. Tail rows simply run
+          # back into late sector 2 on a big field.
+          after(wc, '    starts_.clear();\n',
+              '    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3\n'
+              '    if (r.sectors.size() >= 2 && r.sectors[1] > road.length * 0.25f && r.sectors[1] < road.length - 50.0f) sector3 = r.sectors[1];\n')
+          sub(wc, '        std::optional<race::CarStart> rolling;\n'
+                  '        if (we.start_kind == 6) rolling.emplace(), rolling->kind = 6; // (a pit start in its box: the free practice\'s player)\n',
+              '        std::optional<race::CarStart> rolling;\n'
+              '        const int slot = we.rolling_slot;\n'
+              '        const float actual = sector3 + (slot < 0 ? 12.0f : -(float(slot / 2) * 10.0f + float(slot % 2) * 5.0f));\n'
+              '        const float lateral = slot < 0 ? 0.0f : (slot % 2 ? -1.15f : 1.15f);\n'
+              '        if (slot >= -1 && road.length > 0) rolling.emplace(), rolling->kind = 2, rolling->distance = int(actual - road.length), rolling->speed = 70; // ours: sector-3 rolling, counted from behind the line\n'
+              '        else if (we.start_kind == 6) rolling.emplace(), rolling->kind = 6; // (a pit start in its box: the free practice\'s player)\n')
+          sub(wc, '        if (rolling && !p.line && rolling->kind != 6) entries[i].start_distance = we.start_distance; // (no driving line: the road\'s middle)\n',
+              '        if (slot >= -1 && road.length > 0) { // ours: two tidy columns, not the single driving line\n'
+              '            entries[i].line_start.reset(), entries[i].place.reset();\n'
+              '            entries[i].start_distance = actual, entries[i].start_lateral = lateral, entries[i].start_speed = 70.0f / 3.6f;\n'
+              '        } else if (rolling && !p.line && rolling->kind != 6) entries[i].start_distance = we.start_distance; // (no driving line: the road\'s middle)\n')
+
+          # Session: offset the rolling place sideways along the gate, clamped
+          # inside the road width so a narrow sector 3 keeps both columns on it.
+          sub(sc, '            ground_->middle_at(v, point, dir);\n'
+                  '            if (ground_->road_middle(v, start.material, point, middle)) point = middle;\n',
+              '            ground_->middle_at(v, point, dir);\n'
+              '            float width = 0;\n'
+              '            if (ground_->road_middle(v, start.material, point, middle, &width)) point = middle;\n'
+              '            if (e.start_lateral != 0) { // ours: a formation column, right of the middle\n'
+              '                Vec3 left, right;\n'
+              '                ground_->gate_at(v, left, right);\n'
+              '                float sx = right.x - left.x, sz = right.z - left.z;\n'
+              '                const float sl = std::hypot(sx, sz);\n'
+              '                if (sl > 1e-4f) {\n'
+              '                    const float room = width > 3.0f ? std::max(0.8f, width * 0.5f - 2.2f) : 1.15f;\n'
+              '                    const float lat = std::clamp(e.start_lateral, -room, room);\n'
+              '                    point.x += sx / sl * lat, point.z += sz / sl * lat;\n'
+              '                }\n'
+              '            }\n')
+
+          # Formation bookkeeping unwrapped from behind the line: green is
+          # front reaching 0, the safety car is sent in before the real pit
+          # entry on that same scale, and gone just before the leader's line.
+          sub(dc, 'form_s_[i] = s, form_at_[i] = s > lap * 0.5f ? s - lap : s;',
+              'form_s_[i] = s, form_at_[i] = pace_.rolling_sector3 || s > lap * 0.5f ? s - lap : s;')
+          t = open(dc).read()
+          m = re.search(r'^([ \t]*)float entry = lap - 400\.0f;\n', t, re.M)
+          assert m, 'safety entry line not found'
+          ind = m.group(1)
+          t = t[:m.end()] + ind + 'const float green_at = pace_.rolling_sector3 ? 0.0f : lap; // ours\n' + t[m.end():]
+          t2, n = re.subn(r'if \(!safety_in_ && form_at_\[sc\] >= entry - 300\.0f && pit_enter\(sc\)\) safety_in_ = true;',
+                          'if (!safety_in_ && form_at_[sc] >= entry - (pace_.rolling_sector3 ? lap : 0.0f) - 300.0f && pit_enter(sc)) safety_in_ = true;', t, count=1)
+          assert n == 1, 'safety SC-in trigger not found'
+          t = t2.replace('if (front >= lap - 5.0f) safety_gone_ = true;', 'if (front >= green_at - 5.0f) safety_gone_ = true;')
+          assert 'green_at - 5.0f' in t, 'safety gone line not found'
+          # green_at is declared inside the safety-car block above, but the
+          # formation-end line sits outside it, so inline the same value here
+          # (build error 2026-12-31: use of undeclared identifier 'green_at').
+          t = t.replace('if (front >= lap) forming_ = false;', 'if (front >= (pace_.rolling_sector3 ? 0.0f : lap)) forming_ = false;')
+          assert 'front >= (pace_.rolling_sector3 ? 0.0f : lap)' in t, 'formation end line not found'
+          open(dc, 'w').write(t)
+
+          # Lap counting: rolling green is the first crossing (old 0), so no
+          # extra formation lap in the total or the display, and the full-lap
+          # crossing block must not swallow the first real lap.
+          sub(fc, 'const int lap = std::max(1, r.laps_done + (setup_.formation ? 0 : 1));\n'
+                  '    return setup_.laps > 0 ? std::min(lap, setup_.laps - (setup_.formation ? 1 : 0)) : lap;',
+              'const bool extra = setup_.formation && !setup_.rolling_sector3;\n'
+              '    const int lap = std::max(1, r.laps_done + (extra ? 0 : 1));\n'
+              '    return setup_.laps > 0 ? std::min(lap, setup_.laps - (extra ? 1 : 0)) : lap;')
+          sub(fc, 'if (setup_.formation && old == 1) {',
+              'if (setup_.formation && !setup_.rolling_sector3 && old == 1) {')
+          ROLLSECTOR3
+      - name: Rolling start benar-benar di sektor 3 (seluruh barisan)
+        run: |
+          python3 <<'ROLLSECTOR3FIX'
+          wc = 'src/gt4r/app/race_world.cpp'
+          t = open(wc).read(); orig = t
+          # Why it read as sector 2: only the LEADER stood at the start of
+          # sector 3; every row behind him (the player included, on a big
+          # field 150 m+ of rows) was still in sector 2, so the start the
+          # player saw was a sector-2 start. Also the boundary used was
+          # sectors[1]; the start of the last sector is the LAST split
+          # point, whatever the split list holds.
+          # Fix: boundary = last split (two thirds where a course/mod map
+          # has no splits, the same thirds the sector display uses), and the
+          # whole field is shifted forward by its own length + 20 m so
+          # even the last row spawns inside sector 3, two tidy columns
+          # as before, safety car 12 m ahead of the leader. The shift is
+          # capped so at least 220 m of formation run to the line stays
+          # on a short course (there the tail may still spill, unavoidably).
+          old = ('    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3\n'
+                 '    if (r.sectors.size() >= 2 && r.sectors[1] > road.length * 0.25f && r.sectors[1] < road.length - 50.0f) sector3 = r.sectors[1];\n')
+          assert t.count(old) == 1, ('sector3 anchor', t.count(old))
+          new = ('    float sector3 = road.length * (2.0f / 3.0f); // ours: rolling sector 3, the last sector\n'
+                 '    if (!r.sectors.empty() && r.sectors.back() > road.length * 0.4f && r.sectors.back() < road.length - 50.0f) sector3 = r.sectors.back();\n'
+                 '    int rolling_last = 0;\n'
+                 '    for (const auto& e : setup_.entries) rolling_last = std::max(rolling_last, e.rolling_slot);\n'
+                 '    const float field_len = float(rolling_last / 2) * 10.0f + float(rolling_last % 2) * 5.0f;\n'
+                 '    sector3 += std::clamp(field_len + 20.0f, 0.0f, std::max(0.0f, road.length - sector3 - 220.0f)); // ours: whole field inside sector 3\n')
+          t = t.replace(old, new)
+          # The placement that consumes it must still be the rolling one.
+          assert 'const float actual = sector3 + (slot < 0 ? 12.0f' in t, 'rolling placement not found'
+          assert t != orig
+          open(wc, 'w').write(t)
+          print('rolling sector 3: last-split boundary, whole field shifted inside sector 3')
+          ROLLSECTOR3FIX
+      - name: Kunci tanda tangan tetap (biar APK bisa di-update)
+        run: |
+          mkdir -p "$HOME/.android"
+          base64 -d > "$HOME/.android/debug.keystore" <<'KUNCI'
+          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
+          KUNCI
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 21
+      - name: NDK, CMake, SDL
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
+          android/fetch-sdl.sh
+      - name: Build APK
+        working-directory: android
+        run: |
+          export ANDROID_USER_HOME="$HOME/.android"
+          export GT4R_VERSION_SUFFIX="-safety-tyrewear.${{ github.run_number }}"
+          ./gradlew --no-daemon assembleDebug -Pabis=arm64-v8a
+      - name: Cek tanda tangan APK
+        run: |
+          tool="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$tool" verify --print-certs android/app/build/outputs/apk/debug/*.apk | tee cert.txt
+          grep -qi c22d35303c7e3c94dbb741b0e70fe88eefb32e1c725219f0a8f89a46511a4f2c cert.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gt4r-safety-tyrewear-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+# SELESAI
